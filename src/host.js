@@ -5,7 +5,7 @@ import { resolveCoverKeySet, resolveCoverProviderKey } from './credentials.js'
 import { dirname, join, resolve, sep } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
-import { defaultSelection, listModels, modelInfo, modelOverride, modelStatus, modelVisionSupport, setModelOverride, skillSources } from './ai.js'
+import { defaultSelection, listModels, modelInfo, modelOverride, modelStatus, modelVisionSupport, setModelOverride, skillSources, visionCapableModels } from './ai.js'
 import { BANNER_CHOICES, BANNER_STYLES, DEFAULT_BANNER } from './banner.js'
 import { blockKind, clearSchedule, correctPublishedAt, createArticle, fixPlan, HOOK_IDS, isCheckable, listMeta, markPublished, newId, revisionChanges, setSchedule, snapshot, splitMarkdown, toMarkdown, touch, undo, unpublish } from './article.js'
 import { MAX_LOCAL_IMAGE, transferFeishuImages, uploadInlineImage, uploadLocalImage } from './image-host.js'
@@ -1164,7 +1164,16 @@ export async function route(deps, req, res) {
       const loaded = await readSettings(store.root)
       return json(res, 200, { ...publicSettings(loaded, { keySet: await resolveCoverKeySet(loaded, ctx) }), version: VERSION })
     }
-    if (path === 'models') return json(res, 200, { providers: await listModels(ctx), default: defaultSelection(ctx), current: modelOverride() })
+    if (path === 'models') {
+      const [providers, visionModels] = await Promise.all([listModels(ctx), visionCapableModels(ctx)])
+      return json(res, 200, {
+        providers,
+        default: defaultSelection(ctx),
+        current: modelOverride(),
+        visionSupport: await modelVisionSupport(ctx),
+        visionModels,
+      })
+    }
     if (path === 'skills') {
       const dir = join(store.root, 'skills')
       return json(res, 200, { dir, skills: await skillSources(dir) })
@@ -1178,14 +1187,16 @@ export async function route(deps, req, res) {
     }
     if (path === 'insights/data') return json(res, 200, await insightsView(deps, url.searchParams.get('range')))
     if (path === 'cover-styles') {
-      const [{ styles, warnings }, visionSupport] = await Promise.all([
+      const [{ styles, warnings }, visionSupport, visionModels] = await Promise.all([
         listCoverStyles(store.root),
         modelVisionSupport(ctx),
+        visionCapableModels(ctx),
       ])
       return json(res, 200, {
         styles: styles.map(withCoverStylePreviewUrl),
         warnings,
         visionSupport,
+        visionModels,
         activeTestJob: activeTestJobForSummary(store),
       })
     }
@@ -1230,14 +1241,16 @@ export async function route(deps, req, res) {
       return json(res, 200, publicTestJob(job))
     }
     if (path === 'inline-styles') {
-      const [catalog, visionSupport] = await Promise.all([
+      const [catalog, visionSupport, visionModels] = await Promise.all([
         readInlineStyleCatalog(join(store.root, 'skills'), { storeRoot: store.root }),
         modelVisionSupport(ctx),
+        visionCapableModels(ctx),
       ])
       return json(res, 200, {
         styles: catalog.styles.map(withInlineStylePreviewUrl),
         warnings: catalog.warnings,
         visionSupport,
+        visionModels,
         activeTestJob: activeInlineTestJobForSummary(store),
       })
     }

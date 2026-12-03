@@ -13,6 +13,8 @@ import {
 } from './custom-cover-style-model.js'
 import { compressReferenceImageFile, extractClipboardImageFiles } from './image-input.js'
 import { SlidingTabs, useDialogClose, useDirection } from './motion.jsx'
+import { VisionUnsupportedNotice } from './vision-notice.jsx'
+import { visionNoticeText } from './vision-notice.js'
 import {
   analyzeCustomCoverStyle,
   closeCustomCoverStyleWizard,
@@ -350,7 +352,7 @@ export function CustomCoverStyleWizard() {
       return
     }
     if (draft.referenceImages.length > 0 && visionSupport === false) {
-      toast('当前模型不支持识图，请先在右上角切换支持视觉的模型，或移除参考图仅用文字描述创建。', true)
+      toast(visionNoticeText(coverStyles?.visionModels, '参考封面图'), true)
       return
     }
     setBusy('analyze')
@@ -379,7 +381,7 @@ export function CustomCoverStyleWizard() {
   const onRefine = async () => {
     if (busy || !adjustment.trim()) return
     if (draft.referenceImages.length > 0 && visionSupport === false) {
-      toast('当前模型不支持识图，请切换视觉模型或移除参考图后再微调。', true)
+      toast(visionNoticeText(coverStyles?.visionModels, '参考封面图'), true)
       return
     }
     setBusy('refine')
@@ -501,11 +503,11 @@ export function CustomCoverStyleWizard() {
                 <span>参考封面图（可选，最多 {CUSTOM_COVER_STYLE_LIMITS.maxReferenceImages} 张）</span>
                 <small className="ws-muted">支持点击选择、拖拽或 ⌘V 粘贴</small>
               </div>
-              {visionSupport === false ? (
-                <p className="ws-warn ws-small" role="status">
-                  当前文本模型不支持识图，如需模仿参考图请先在右上角切换支持视觉的多模态模型；或移除图片仅用下方文字诉求创建。
-                </p>
-              ) : null}
+              <VisionUnsupportedNotice
+                visionSupport={visionSupport}
+                visionModels={coverStyles?.visionModels}
+                subject="参考封面图"
+              />
               <div
                 className={`ws-ref-dropzone ${dragOver ? 'is-over' : ''}`}
                 onDragOver={e => { e.preventDefault(); setDragOver(true) }}

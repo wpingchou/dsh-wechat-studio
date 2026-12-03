@@ -2,7 +2,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
-import { callModel, extractJson, modelVisionSupport } from './ai.js'
+import { callModel, extractJson, modelVisionSupport, visionCapableModels, visionUnsupportedMessage } from './ai.js'
 import { generateCoverImage } from './cover.js'
 import { COVER_PROVIDER_META, COVER_RESOLUTIONS, providerFormats } from './cover-options.js'
 import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, extractTemplateSlots, hasPortraitMarkers, isCustomStyleId } from './cover-styles.js'
@@ -928,7 +928,8 @@ export async function analyzeCustomCoverStyle(ctx, { referenceImages = [], requi
   if (images.length > 0) {
     const vision = await modelVisionSupport(ctx)
     if (vision === false) {
-      throw httpError(400, '当前所选模型不支持识图，请先切换到支持视觉的多模态模型，或移除参考图后仅用文字诉求创建。', { code: 'VISION_UNSUPPORTED' })
+      const message = visionUnsupportedMessage(await visionCapableModels(ctx), '参考封面图')
+      throw httpError(400, message, { code: 'VISION_UNSUPPORTED' })
     }
   }
 

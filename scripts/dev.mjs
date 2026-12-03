@@ -205,10 +205,11 @@ const llm = {
   listProviders: () => [{ id: 'deepseek', name: 'DeepSeek' }, { id: 'kimi', name: 'kimi-coding' }, { id: 'broken', name: '读不到的提供方' }],
   async listModels(id) {
     if (id === 'broken') throw new Error('offline')
+    // 模态声明对齐 DSH 内置目录：deepseek-v4-pro 只吃文本，deepseek-flash 才支持图片。
     return id === 'deepseek'
       ? [
-        { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', inputModalities: ['text', 'image'] },
-        { id: 'deepseek-v4.1-flash', name: 'DeepSeek-V4.1-Flash', inputModalities: ['text'] },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', inputModalities: ['text'] },
+        { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', inputModalities: ['text', 'image'] },
       ]
       : [{ id: 'kimi-k3', name: 'Kimi K3', inputModalities: ['text', 'image'] }]
   },

@@ -2921,12 +2921,18 @@ function DshModelDialog() {
         </div>
         {!list ? <p className="ws-shimmer">正在读取可用模型…</p> : null}
         {list?.error ? <p className="ws-warn">读取模型列表失败：{list.error}</p> : null}
+        {list?.visionSupport === false ? (
+          <p className="ws-warn ws-small">当前模型不支持识图，做不了「模仿参考图」这类活。要用参考图，请换成带「识图」角标的模型。</p>
+        ) : null}
         {(list?.providers ?? []).map(p => (
           <div className="ws-model-group" key={p.provider}>
             <h3>{p.name}</h3>
             <div className="ws-chips">
               {p.models.map(m => (
-                <button type="button" key={m.id} disabled={busy} className={isOn(p.provider, m.id) ? 'is-on' : ''} aria-pressed={isOn(p.provider, m.id)} onClick={() => pick(p.provider, m.id)}>{m.name}</button>
+                <button type="button" key={m.id} disabled={busy} className={isOn(p.provider, m.id) ? 'is-on' : ''} aria-pressed={isOn(p.provider, m.id)} onClick={() => pick(p.provider, m.id)}>
+                  {m.name}
+                  {m.supportsImages === true ? <span className="ws-model-badge">识图</span> : null}
+                </button>
               ))}
             </div>
           </div>

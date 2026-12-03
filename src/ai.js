@@ -121,6 +121,7 @@ function extractModelModalities(model) {
  */
 export async function listModels(ctx) {
   const llm = ctx.get('llm')
+  if (typeof llm?.listProviders !== 'function') return []
   const providers = llm ? await llm.listProviders() : []
   const settled = await Promise.allSettled(providers.map(async p => ({
     provider: p.id, name: p.name || p.id,
@@ -151,6 +152,44 @@ export async function modelVisionSupport(ctx) {
   } catch {
     return null
   }
+}
+
+/**
+ * 找出当前接得上的、支持识图的模型，让提示能直接点名可切换的目标，而不是让用户自己猜。
+ * 只认「明确声明了 image」的模型；未声明模态的模型不列（运行时才知道，列出来也不可靠）。
+ * @param {object} ctx - Cordis 上下文。
+ * @param {number} [limit] - 最多返回几个。
+ * @returns {Promise<Array<{provider: string, model: string, name: string}>>} 可切换的识图模型。
+ */
+export async function visionCapableModels(ctx, limit = 3) {
+  // 这个函数只用来把提示写得更有用，绝不能因为它自己出错而盖掉原本的错误。
+  try {
+    const providers = await listModels(ctx)
+    const out = []
+    for (const p of providers) {
+      for (const m of p.models) {
+        if (m.supportsImages === true) out.push({ provider: p.provider, model: m.id, name: m.name })
+      }
+    }
+    return out.slice(0, limit)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 生成「当前模型不支持识图」的提示文案：能点名可切换的识图模型就点名，
+ * 免得用户只看到一句「请切换到多模态模型」却不知道切到哪个。
+ * @param {Array<{provider: string, model: string, name: string}>} visionModels - 可切换的识图模型。
+ * @param {string} [subject] - 操作对象描述，如「参考封面图」。
+ * @returns {string} 提示文案。
+ */
+export function visionUnsupportedMessage(visionModels, subject = '参考图') {
+  const base = `当前模型不支持识图，无法模仿${subject}`
+  if (!visionModels?.length) return `${base}，请切换到支持视觉的多模态模型，或移除图片仅用文字诉求创建。`
+  const names = visionModels.map(m => m.name).filter(Boolean)
+  const listed = names.length ? `（如 ${names.join('、')}）` : ''
+  return `${base}，请切换到支持视觉的多模态模型${listed}，或移除图片仅用文字诉求创建。`
 }
 
 function isImageUnsupportedError(err) {
@@ -264,7 +303,7 @@ export async function callModel(ctx, { system, user, images = [], strictImages =
       if (vision === false) {
         if (strictImages) {
           throw Object.assign(
-            new Error('当前所选模型不支持识图，请先切换到支持视觉的多模态模型，或移除参考图后仅用文字诉求创建。'),
+            new Error(visionUnsupportedMessage(await visionCapableModels(ctx), '参考图')),
             { status: 400, code: 'VISION_UNSUPPORTED' },
           )
         }

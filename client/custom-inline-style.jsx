@@ -14,6 +14,8 @@ import {
 } from './custom-inline-style-model.js'
 import { compressReferenceImageFile, extractClipboardImageFiles } from './image-input.js'
 import { useDialogClose, useDirection } from './motion.jsx'
+import { VisionUnsupportedNotice } from './vision-notice.jsx'
+import { visionNoticeText } from './vision-notice.js'
 import {
   analyzeCustomInlineStyle,
   closeCustomInlineStyleWizard,
@@ -277,7 +279,7 @@ export function CustomInlineStyleWizard() {
       return
     }
     if (draft.referenceImages.length && visionSupport === false) {
-      toast('当前模型不支持识图，请切换支持视觉的模型，或移除参考图仅用文字描述创建。', true)
+      toast(visionNoticeText(inlineStyles?.visionModels, '参考插图'), true)
       return
     }
     setBusy('analyze')
@@ -308,7 +310,7 @@ export function CustomInlineStyleWizard() {
   const onRefine = async () => {
     if (busy || !adjustment.trim()) return
     if (draft.referenceImages.length && visionSupport === false) {
-      toast('当前模型不支持识图，请切换视觉模型或移除参考图后再微调。', true)
+      toast(visionNoticeText(inlineStyles?.visionModels, '参考插图'), true)
       return
     }
     setBusy('refine')
@@ -424,7 +426,11 @@ export function CustomInlineStyleWizard() {
                 <span>参考插图（可选，最多 {CUSTOM_INLINE_STYLE_LIMITS.maxReferenceImages} 张）</span>
                 <small className="ws-muted">支持点击选择、拖拽或 ⌘V 粘贴</small>
               </div>
-              {visionSupport === false ? <p className="ws-warn ws-small" role="status">当前文本模型不支持识图，可切换支持视觉的多模态模型，或移除图片仅用文字诉求创建。</p> : null}
+              <VisionUnsupportedNotice
+                visionSupport={visionSupport}
+                visionModels={inlineStyles?.visionModels}
+                subject="参考插图"
+              />
               <div
                 className={`ws-ref-dropzone ${dragOver ? 'is-over' : ''}`}
                 onDragOver={event => { event.preventDefault(); setDragOver(true) }}
