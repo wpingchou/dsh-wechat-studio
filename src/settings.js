@@ -370,8 +370,9 @@ export async function cacheMpHeadImg(root, expectedAppId, headImg) {
   })
 }
 
-/** 给页面看的设置：不含密钥明文。 */
-export function publicSettings(settings) {
+/** 给页面看的设置：不含密钥明文。keySet 传入宿主托管的密钥状态，让「已配置」显示准确。 */
+export function publicSettings(settings, options = {}) {
+  const keySet = options.keySet ?? {}
   const key = settings.zhuqueKey
   return {
     style: settings.style ?? null,
@@ -380,17 +381,17 @@ export function publicSettings(settings) {
     preflightWords: settings.preflightWords ?? [],
     brand: settings.brand,
     arkModel: settings.arkModel,
-    arkKeySet: Boolean(settings.arkKey),
+    arkKeySet: Boolean(settings.arkKey) || Boolean(keySet.ark),
     coverProvider: settings.coverProvider,
     bailianModel: settings.bailianModel,
-    bailianKeySet: Boolean(settings.bailianKey),
+    bailianKeySet: Boolean(settings.bailianKey) || Boolean(keySet.bailian),
     minimaxModel: settings.minimaxModel,
-    minimaxKeySet: Boolean(settings.minimaxKey),
+    minimaxKeySet: Boolean(settings.minimaxKey) || Boolean(keySet.minimax),
     geminiModel: settings.geminiModel,
-    geminiKeySet: Boolean(settings.geminiKey),
+    geminiKeySet: Boolean(settings.geminiKey) || Boolean(keySet.gemini),
     geminiBaseUrl: settings.geminiBaseUrl,
     openaiModel: settings.openaiModel,
-    openaiKeySet: Boolean(settings.openaiKey),
+    openaiKeySet: Boolean(settings.openaiKey) || Boolean(keySet.openai),
     openaiBaseUrl: settings.openaiBaseUrl,
     portraitUrl: settings.portraitUrl,
     persona: settings.persona ?? DEFAULT_PERSONA,

@@ -20,6 +20,7 @@ import { exportXhsDeckToDir } from './xhs-cli-export.js'
 import { XHS_STYLE_PRESETS } from '../client/xhs-card-html.js'
 import { XHS_DECOR_PRESETS, XHS_DECOR_SCOPES } from '../client/xhs-card-decor.js'
 import { buildInsights, importData, INSIGHTS_EMPTY } from './insights.js'
+import { resolveProviderKey } from './credentials.js'
 import { IMAGE_HOST_PROVIDER_IDS } from './image-hosts/index.js'
 import { checkBanner, detectionText, renderLayout, renderSvgCard, renderWechatHtml, resolveLayoutPreferences, STYLES, SVG_CARD_KINDS, THEMES } from './layout.js'
 import { MAX_WECHAT_TITLE, runPreflight } from './preflight.js'
@@ -765,7 +766,7 @@ async function handleCover(argv, io, secrets) {
   }
 
   const meta = providerMeta(provider)
-  const apiKey = String(io.env[meta.envKey] ?? settings[meta.keyField] ?? '').trim()
+  const { key: apiKey } = await resolveProviderKey(meta, settings, null, io.env)
   if (apiKey) secrets.push(apiKey)
   if (!apiKey) {
     throw new UsageError(`缺少 ${provider} 生图 API Key，请设置环境变量 ${meta.envKey} 或在工作区设置中保存。`)

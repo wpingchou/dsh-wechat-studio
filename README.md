@@ -393,6 +393,7 @@ wechat-studio draft push final.md --article <articleId> --dry-run --json
 | MiniMax | 生成封面图和正文插图（MiniMax H3 Image / Highspeed，支持 PNG/JPEG 与人物参考图） | 在「设置 → 封面生成」选择 MiniMax，填写国内开放平台（platform.minimax.cn）的 API Key 并选择生图模型。 |
 | Google Gemini | 生成封面图和正文插图（Nano Banana 2.1 / 2 / Pro，支持 PNG/JPEG 与人物参考图） | 在「设置 → 封面生成」选择 Google Gemini，填写 Google AI Studio 付费层级 API Key 并选择模型；可选填自定义 API 地址。 |
 | OpenAI | 生成封面图和正文插图（GPT Image 2.6 / 2.5 / 2 / 1.5，支持 PNG/JPEG 与人物参考图） | 在「设置 → 生图模型」选择 OpenAI，填写官方 Platform API Key 并选择模型；可选填自定义 API 地址。 |
+
 | Cloudinary | 转存飞书图片、上传本地图片，并在确认插入正文插图时取得可发表的 HTTPS 地址 | 在「设置 → 图片图床」选择 Cloudinary，填写 Cloud Name、API Key 和 API Secret。 |
 | 阿里云 OSS | 同上（国内图床，V4 签名） | 在「设置 → 图片图床」选择阿里云 OSS，填写 AccessKey ID/Secret、Bucket 与地域；可选填自定义 Endpoint、访问域名和路径前缀。 |
 | 腾讯云 COS | 同上（国内图床） | 在「设置 → 图片图床」选择腾讯云 COS，填写 SecretId/SecretKey、带 APPID 的 Bucket 与地域；可选填自定义访问域名和路径前缀。 |
@@ -400,6 +401,8 @@ wechat-studio draft push final.md --article <articleId> --dry-run --json
 | 又拍云 | 同上（国内图床） | 在「设置 → 图片图床」选择又拍云，填写操作员名/密码、空间名，以及「服务 → 云存储 → 域名」里绑定的访问域名。操作员要勾上「可写入」。 |
 | UCloud US3 | 同上（国内对象存储） | 在「设置 → 图片图床」选择 UCloud US3，填写公钥/私钥、空间名与地域（如 cn-bj）；可选填 Endpoint 域名、访问域名和路径前缀。 |
 | 百度智能云 BOS | 同上（国内对象存储，S3 兼容签名） | 在「设置 → 图片图床」选择百度智能云 BOS，填写 Access Key ID/Secret、Bucket 与地域代码（bj/gz/su/hkg 等）；可选填自定义访问域名和路径前缀。 |
+
+**生图密钥自动取用**：插件生成封面或插图时，会先去 DeepSeek Harness 的凭据服务里找你已经配好的那把（例如 MiniMax 的 `MINIMAX_CHINA_API_KEY`、OpenAI 的 `OPENAI_API_KEY`），取不到再退到同名环境变量，最后才用你在「设置 → 生图模型」里手填的。所以**宿主里配好了就不用在插件里再粘一遍**；密钥始终留在宿主，本机不额外存一份，页面也只显示「已配置 / 未配置」。
 
 导入飞书 Markdown 后，图片会在后台转存，成功后正文使用图床的可访问地址。如果失败，可以在稿面重试。飞书链接过期时，请重新从飞书复制 Markdown。编辑正文时也可直接粘贴剪贴板图片，或在「插入 → 图片与图注 / 长图卡」中选择本地 PNG、JPEG、GIF、WebP（不超过 10 MB）；确认插入后上传到图床，再写入普通 Markdown 图片。
 

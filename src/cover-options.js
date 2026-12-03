@@ -9,6 +9,16 @@ export const COVER_PROVIDERS = [
   { id: 'openai', name: 'OpenAI' },
 ]
 
+// 各家可能落在 DSH 凭据服务里的名字（DSH 的规则是 <PROVIDER>_API_KEY）。
+// 生图时按顺序去问 DSH 的凭据服务，命中就用，用户不用再手填一遍密钥。
+export const COVER_CREDENTIAL_REFS = {
+  ark: ['ARK_API_KEY', 'VOLCENGINE_API_KEY', 'DOUBAO_API_KEY'],
+  bailian: ['BAILIAN_API_KEY', 'DASHSCOPE_API_KEY', 'QWEN_API_KEY'],
+  minimax: ['MINIMAX_CHINA_API_KEY', 'MINIMAX_CN_API_KEY', 'MINIMAX_API_KEY'],
+  gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+  openai: ['OPENAI_API_KEY'],
+}
+
 export const COVER_MODELS = [
   { id: 'doubao-seedream-5-5-261028', name: 'Doubao Seedream 5.5', provider: 'ark' },
   { id: 'qwen-image-2.1-pro', name: 'Qwen-Image 2.1 Pro', provider: 'bailian' },
@@ -30,7 +40,7 @@ export const COVER_MODELS = [
 
 export const COVER_PROVIDER_META = {
   ark: {
-    id: 'ark',
+    id: 'ark', credentialRefs: COVER_CREDENTIAL_REFS.ark,
     name: '火山方舟',
     subtitle: 'Doubao Seedream',
     modelField: 'arkModel',
@@ -45,7 +55,7 @@ export const COVER_PROVIDER_META = {
     hint: '',
   },
   bailian: {
-    id: 'bailian',
+    id: 'bailian', credentialRefs: COVER_CREDENTIAL_REFS.bailian,
     name: '阿里云百炼',
     subtitle: '通义万相 · 千问图像',
     modelField: 'bailianModel',
@@ -60,7 +70,7 @@ export const COVER_PROVIDER_META = {
     hint: '当前仅支持中国内地（北京）的百炼 API Key，图片格式为 PNG。',
   },
   minimax: {
-    id: 'minimax',
+    id: 'minimax', credentialRefs: COVER_CREDENTIAL_REFS.minimax,
     name: 'MiniMax',
     subtitle: 'H3 Image',
     modelField: 'minimaxModel',
@@ -75,7 +85,7 @@ export const COVER_PROVIDER_META = {
     hint: '当前支持 MiniMax 国内开放平台（platform.minimax.cn）的 API Key，支持 PNG 和 JPEG。',
   },
   gemini: {
-    id: 'gemini',
+    id: 'gemini', credentialRefs: COVER_CREDENTIAL_REFS.gemini,
     name: 'Google Gemini',
     subtitle: 'Nano Banana',
     modelField: 'geminiModel',
@@ -93,7 +103,7 @@ export const COVER_PROVIDER_META = {
     hint: '需要 Google AI Studio 付费层级（Tier 1+）API Key，支持 PNG 和 JPEG；如国内网络直连受限，可填写自定义 API 地址。',
   },
   openai: {
-    id: 'openai',
+    id: 'openai', credentialRefs: COVER_CREDENTIAL_REFS.openai,
     name: 'OpenAI',
     subtitle: 'GPT Image',
     modelField: 'openaiModel',

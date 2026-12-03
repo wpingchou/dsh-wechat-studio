@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { COVER_PROVIDER_META, COVER_RESOLUTIONS, COVER_FORMATS, MAX_COVER_COUNT, providerFormats, providerMeta } from './cover-options.js'
+import { resolveCoverKeySet, resolveCoverProviderKey } from './credentials.js'
 // dsh-wechat-studio host 半片：/wechat-studio/* 接口。
 import { dirname, join, resolve, sep } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -802,11 +803,10 @@ function startInlineAnalysis(deps, articleId, blockId) {
   })
 }
 
-function startInlineGeneration(deps, articleId, diagramId, style, styleName, settings) {
+function startInlineGeneration(deps, articleId, diagramId, style, styleName, settings, apiKey) {
   const provider = settings.coverProvider
   const meta = providerMeta(provider)
   const model = settings[meta.modelField]
-  const apiKey = settings[meta.keyField]
   const baseUrl = meta.baseUrlField ? settings[meta.baseUrlField] : ''
   startInlineJob(deps, articleId, { kind: 'generate', stage: 'generating', diagramId, provider, style }, async () => {
     const diagram = await deps.store.update(state => {
@@ -1160,7 +1160,10 @@ export async function route(deps, req, res) {
       }
     }
     if (path === 'version') return json(res, 200, await deps.versionChecker.check())
-    if (path === 'settings') return json(res, 200, { ...publicSettings(await readSettings(store.root)), version: VERSION })
+    if (path === 'settings') {
+      const loaded = await readSettings(store.root)
+      return json(res, 200, { ...publicSettings(loaded, { keySet: await resolveCoverKeySet(loaded, ctx) }), version: VERSION })
+    }
     if (path === 'models') return json(res, 200, { providers: await listModels(ctx), default: defaultSelection(ctx), current: modelOverride() })
     if (path === 'skills') {
       const dir = join(store.root, 'skills')
@@ -1484,9 +1487,9 @@ export async function route(deps, req, res) {
       if (sourceHash(anchor.text) !== diagram.sourceHash) return json(res, 409, { error: '段落已改动；如需按新内容重画，请删除这条记录后用「指定段落」重新分析；插入旧图则需明确确认。' })
       const settings = await readSettings(store.root)
       const meta = providerMeta(settings.coverProvider)
-      const apiKey = settings[meta.keyField]
+      const apiKey = (await resolveCoverProviderKey(settings.coverProvider, settings, ctx)).key
       if (!apiKey) return json(res, 400, { error: meta.missingKeyError })
-      startInlineGeneration(deps, article.id, diagram.id, body.style, selectedStyle.name, settings)
+      startInlineGeneration(deps, article.id, diagram.id, body.style, selectedStyle.name, settings, apiKey)
       return ok()
     }
     case 'inline-diagrams/reanchor': {
@@ -1692,7 +1695,7 @@ export async function route(deps, req, res) {
       const provider = settings.coverProvider
       if (!providerFormats(provider).includes(format)) return json(res, 400, { error: '当前封面提供方只支持 png 格式。' })
       const meta = providerMeta(provider)
-      const apiKey = settings[meta.keyField]
+      const apiKey = (await resolveCoverProviderKey(provider, settings, ctx)).key
       const model = settings[meta.modelField]
       const baseUrl = meta.baseUrlField ? settings[meta.baseUrlField] : ''
       if (!apiKey) return json(res, 400, { error: meta.missingKeyError })
@@ -1762,7 +1765,8 @@ export async function route(deps, req, res) {
       const provider = settings.coverProvider
       const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
       if (!meta) return json(res, 400, { error: '请选择有效的生图提供方。' })
-      if (!settings[meta.keyField]) return json(res, 400, { error: meta.missingKeyError })
+      const apiKey = (await resolveCoverProviderKey(provider, settings, ctx)).key
+      if (!apiKey) return json(res, 400, { error: meta.missingKeyError })
 
       // 异步校验完成后同步复查单活锁，消除 TOCTOU 并发双生图竞态
       const runningNow = findRunningTestJob(store)
@@ -1852,7 +1856,8 @@ export async function route(deps, req, res) {
       const provider = settings.coverProvider
       const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
       if (!meta) return json(res, 400, { error: '请选择有效的生图提供方。' })
-      if (!settings[meta.keyField]) return json(res, 400, { error: meta.missingKeyError })
+      const apiKey = (await resolveCoverProviderKey(provider, settings, ctx)).key
+      if (!apiKey) return json(res, 400, { error: meta.missingKeyError })
       const runningNow = findRunningInlineTestJob(store)
       if (runningNow) {
         return json(res, 409, { error: '当前已有插图样图正在试生成，请等待完成后再试。', activeJobId: runningNow.jobId })
@@ -2358,7 +2363,7 @@ export async function route(deps, req, res) {
       const patch = deps.isolateModel ? (({ model: _ignored, ...rest }) => rest)(body) : body
       const next = await updateSettings(store.root, patch)
       if (!deps.isolateModel) setModelOverride(next.model)
-      return json(res, 200, { ...publicSettings(next), version: VERSION })
+      return json(res, 200, { ...publicSettings(next, { keySet: await resolveCoverKeySet(next, ctx) }), version: VERSION })
     }
     case 'zhuque/test': {
       // 用一句固定的话试一次，确认密钥和接口地址能用。填了新密钥就试新的，没填就试已保存的。
