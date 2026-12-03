@@ -1,5 +1,5 @@
 import React from 'react'
-import { COVER_PROVIDERS, modelsFor, providerMeta } from '../src/cover-options.js'
+import { providerMeta } from '../src/cover-options.js'
 import { CUSTOM_INLINE_STYLE_LIMITS } from '../src/custom-inline-style-shared.js'
 import {
   applyInlineTestJobToDraft,
@@ -14,6 +14,7 @@ import {
 } from './custom-inline-style-model.js'
 import { compressReferenceImageFile, extractClipboardImageFiles } from './image-input.js'
 import { useDialogClose, useDirection } from './motion.jsx'
+import { CoverGenerationPicker } from './cover-generation-picker.jsx'
 import { VisionUnsupportedNotice } from './vision-notice.jsx'
 import { visionNoticeText } from './vision-notice.js'
 import {
@@ -42,7 +43,6 @@ const TEST_STAGE_LABEL = {
 }
 
 const KIND_NAMES = { concept: '概念图', flow: '流程图', comparison: '对比图', architecture: '架构图' }
-const IMAGE_PROVIDERS = Object.fromEntries(COVER_PROVIDERS.map(item => [item.id, item.name]))
 const DEFAULT_EXCERPT_CHARS = 1200
 
 function articlePreviewMarkdown(article) {
@@ -158,6 +158,11 @@ export function CustomInlineStyleWizard() {
   const visionSupport = inlineStyles?.visionSupport ?? null
   const activeTestJob = inlineStyles?.activeTestJob ?? null
   const testRunning = activeTestJob?.status === 'running'
+  // 试生成样图用的生图服务商与模型：默认沿用全局设置，可在弹窗里临时换，只影响这次试生成。
+  const [generation, setGeneration] = React.useState(() => ({
+    provider: settings?.coverProvider ?? 'ark',
+    model: '',
+  }))
   const [loading, setLoading] = React.useState(Boolean(mode === 'edit' && styleId && !wizard?.draftSession))
   const [step, setStep] = React.useState(() => wizard?.draftSession?.step ?? (mode === 'edit' ? 2 : 1))
   const [initialDraft, setInitialDraft] = React.useState(() => createInlineWizardDraft(wizard?.draftSession?.initialDraft ?? {}))
@@ -357,6 +362,8 @@ export function CustomInlineStyleWizard() {
         },
         styleReferenceImage: allowStyleRef && draft.referenceImages.length === 1 ? draft.referenceImages[0] : undefined,
         testMarkdown: testMarkdown.trim(),
+        provider: generation.provider,
+        model: generation.model,
       })
       if (job?.jobId) setTestJobId(job.jobId)
     } catch (err) {
@@ -383,11 +390,9 @@ export function CustomInlineStyleWizard() {
     }
   }
 
-  const provider = settings?.coverProvider
+  const provider = generation.provider || settings?.coverProvider
   const providerInfo = provider ? providerMeta(provider) : null
   const keyReady = providerInfo ? Boolean(settings?.[providerInfo.keySetField]) : true
-  const model = providerInfo ? settings?.[providerInfo.modelField] : null
-  const modelName = modelsFor(provider).find(item => item.id === model)?.name ?? model
   const activeStyleRefSrc = draft.referenceImages.length === 1
     ? draft.referenceImages[0]
     : (!draft.clearStyleReference ? draft.styleReferenceUrl : null)
@@ -571,10 +576,14 @@ export function CustomInlineStyleWizard() {
                   </div>
                   <textarea rows={6} maxLength={CUSTOM_INLINE_STYLE_LIMITS.maxTestMarkdown} value={testMarkdown} onChange={event => setTestMarkdown(event.target.value)} placeholder="粘贴一段适合画成概念图、流程图、对比图或架构图的正文" />
                 </label>
+                <CoverGenerationPicker
+                  provider={provider}
+                  model={generation.model}
+                  disabled={testRunning || Boolean(busy)}
+                  onChange={next => setGeneration(prev => ({ ...prev, ...next }))}
+                />
                 <div className="ws-custom-cover-test-bar">
-                  <span className="ws-muted ws-small">
-                    {settings && provider ? `${IMAGE_PROVIDERS[provider]} · ${modelName} · 16:9 PNG` : '固定输出 16:9 PNG'}
-                  </span>
+                  <span className="ws-muted ws-small">固定输出 16:9 PNG</span>
                   <button type="button" className="ws-btn" disabled={testRunning || Boolean(busy) || !draft.template.trim() || !testMarkdown.trim() || (Boolean(settings) && !keyReady)} onClick={() => void onTestGenerate()}>
                     {busy === 'test-start' ? '正在提交…' : testRunning ? '正在试生成…' : draft.previewDraftToken ? '重新试生成样图' : '试生成样图'}
                   </button>

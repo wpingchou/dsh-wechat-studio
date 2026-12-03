@@ -4,7 +4,8 @@ import { lstat, mkdir, readdir, readFile, realpath, rename, rm, unlink, writeFil
 import { join, sep } from 'node:path'
 import { callModel, extractJson, modelVisionSupport, visionCapableModels, visionUnsupportedMessage } from './ai.js'
 import { generateCoverImage } from './cover.js'
-import { COVER_PROVIDER_META, COVER_RESOLUTIONS, providerFormats } from './cover-options.js'
+import { COVER_RESOLUTIONS } from './cover-options.js'
+import { resolveCoverGenerationChoice } from './cover-generation-choice.js'
 import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, extractTemplateSlots, hasPortraitMarkers, isCustomStyleId } from './cover-styles.js'
 import { coverPrompt, findBlocked, loadCoverBlocklist } from './cover-prompt.js'
 import { parseDataImageUri } from './derive-shared.js'
@@ -1010,7 +1011,7 @@ export async function analyzeCustomCoverStyle(ctx, { referenceImages = [], requi
   throw httpError(502, `模型未生成合格的风格模板：${issue}`)
 }
 
-export async function previewCustomCoverStyle(ctx, root, settings, { draft, testTitle, testMarkdown = '', resolution = '1K', styleReferenceImage = null, prebuiltPrompt = '', onStage } = {}, fetchImpl = fetch) {
+export async function previewCustomCoverStyle(ctx, root, settings, { draft, testTitle, testMarkdown = '', resolution = '1K', styleReferenceImage = null, prebuiltPrompt = '', generation = null, onStage } = {}, fetchImpl = fetch) {
   if (!COVER_RESOLUTIONS.includes(resolution)) {
     throw httpError(400, '请选择有效的试生成分辨率（1K、1.5K 或 2K）。')
   }
@@ -1032,13 +1033,13 @@ export async function previewCustomCoverStyle(ctx, root, settings, { draft, test
     throw httpError(400, `填空指引不能超过 ${CUSTOM_COVER_STYLE_LIMITS.maxGuidance} 字。`)
   }
 
-  const provider = settings?.coverProvider || 'ark'
-  const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
-  if (!meta) throw httpError(400, '请选择有效的生图提供方。')
+  const choice = resolveCoverGenerationChoice(settings, generation)
+  const provider = choice.provider
+  const meta = choice.meta
   const apiKey = settings?.[meta.keyField]
-  const model = settings?.[meta.modelField]
-  const baseUrl = meta.baseUrlField ? settings?.[meta.baseUrlField] : ''
-  const format = providerFormats(provider)[0] || 'png'
+  const model = choice.model
+  const baseUrl = choice.baseUrl
+  const format = choice.format
   if (!apiKey) throw httpError(400, meta.missingKeyError)
 
   const usePortrait = Boolean(draft?.usePortrait)

@@ -406,6 +406,8 @@ wechat-studio draft push final.md --article <articleId> --dry-run --json
 
 **用参考图需要识图模型**：「新建自定义封面风格 / 插图风格」上传参考图、让 AI 模仿版式，靠的是当前对话模型能看图。DeepSeek V4 Pro 只吃文本，看不了图；DeepSeek V4.1 Flash（`deepseek-flash`）才支持图片输入。模型选择器里带「识图」角标的就是能用的；选成不带角标的模型时，弹窗会直接列出可切换的识图模型并提供一键切换。不想换模型也可以——把参考图删掉、只用文字描述风格即可创建。
 
+**试生成样图可以自己挑模型**：「新建自定义封面风格 / 插图风格」的第 2 步（试生成样图）带「生图服务商 + 生图模型」两个下拉，可以当场换成 MiniMax H3 Image、火山方舟、GPT Image 等任意一家。**这个选择只影响这一次试生成，不会写回全局设置**，全局仍以「设置 → 生图模型」里配的为准。没配 API Key 的服务商在下拉里置灰并标注「未配置」。另外注意分工：**拆解风格（第 1 步）走对话模型，生成样图（第 2 步）走生图模型**——带参考图出图时，MiniMax 会自动走 `/v1/images/edits`（官方支持 1–16 张参考图）。
+
 导入飞书 Markdown 后，图片会在后台转存，成功后正文使用图床的可访问地址。如果失败，可以在稿面重试。飞书链接过期时，请重新从飞书复制 Markdown。编辑正文时也可直接粘贴剪贴板图片，或在「插入 → 图片与图注 / 长图卡」中选择本地 PNG、JPEG、GIF、WebP（不超过 10 MB）；确认插入后上传到图床，再写入普通 Markdown 图片。
 
 **图床怎么选**：七家图床随时切换，设置页里选好服务商后按提示填凭证即可，密钥只存在本机。Cloudinary 适合海外读者和跨网络访问；国内读者多、图又大，建议用阿里云 OSS、腾讯云 COS、七牛云、又拍云、UCloud US3 或百度智能云 BOS（走 CDN 更快）。用对象存储时，记得把 Bucket 的 ACL 设成「公有读私有写」，否则正文里的图片读者打不开；七牛云和又拍云还必须在控制台给空间绑定访问域名，才能拼出图片的公开地址。已经上传过的老配置会自动沿用 Cloudinary，不需要重填。路径前缀决定文件在空间里的存放位置，默认 `dsh-wechat-studio`。命令行也可以配：`wechat-studio settings set --image-host-provider aliyun-oss --image-host-access-key-id … --image-host-access-key-secret … --image-host-bucket … --image-host-region cn-hangzhou`。

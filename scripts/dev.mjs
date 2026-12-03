@@ -253,6 +253,12 @@ const fetchImpl = async (url, init) => {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAF4AAAAoCAIAAAD4y9rlAAAAWUlEQVR4nO3QMQ0AIADAMPwrRAIfFjDAw8WOJhOwdOw1dW18P8iGBg0aNGjQNEODBg0aNGiaoUGDBg0aNM3QoEGDBg2aZmjQoEGDBk0zNGjQoEGDphkaNO8dEZFsmj6pfb8AAAAASUVORK5CYII='
     return { ok: true, status: 200, json: async () => ({ data: [{ b64_json: png }] }) }
   }
+  // MiniMax H3：文生图 /v1/images/generations，带参考图走 /v1/images/edits
+  if (url === 'https://api.minimax.cn/v1/images/generations' || url === 'https://api.minimax.cn/v1/images/edits') {
+    await new Promise(resolve => setTimeout(resolve, Number(process.env.DEV_COVER_DELAY || 2500)))
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAF4AAAAoCAIAAAD4y9rlAAAAWUlEQVR4nO3QMQ0AIADAMPwrRAIfFjDAw8WOJhOwdOw1dW18P8iGBg0aNGjQNEODBg0aNGiaoUGDBg0aNM3QoEGDBg2aZmjQoEGDBk0zNGjQoEGDphkaNO8dEZFsmj6pfb8AAAAASUVORK5CYII='
+    return { ok: true, status: 200, json: async () => ({ data: [{ b64_json: png }] }) }
+  }
   if (url === 'https://api.cloudinary.com/v1_1/demo/image/upload') {
     return Response.json({ secure_url: 'https://res.cloudinary.com/demo/image/upload/v1/inline-demo.png' })
   }

@@ -78,6 +78,11 @@ body[data-ds-dark-theme] .ws-root {
 /* 识图提示里的「一键切换到可识图模型」按钮组 */
 .ws-vision-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
 .ws-vision-switch .ws-btn { min-height: 26px; padding: 0 10px; font-size: 12px; border-radius: var(--r-sm); }
+/* 试生成样图时的「生图服务商 + 生图模型」选择 */
+.ws-cover-gen-picker { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-bottom: 10px; }
+.ws-cover-gen-picker .ws-field { min-width: 180px; flex: 1 1 180px; }
+.ws-cover-gen-picker .ws-field > span { font-size: 12px; color: var(--ink2); }
+.ws-cover-gen-picker .ws-field select { width: 100%; min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card); color: var(--ink); font-size: 13px; }
 .ws-link { color: var(--accent); font-size: 13px; padding: 4px 0; }
 .ws-link:hover:not(:disabled) { text-decoration: underline; }
 .ws-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: var(--r-sm); color: var(--ink2); flex: none; }

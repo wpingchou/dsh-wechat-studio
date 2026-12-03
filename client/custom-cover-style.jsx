@@ -13,6 +13,7 @@ import {
 } from './custom-cover-style-model.js'
 import { compressReferenceImageFile, extractClipboardImageFiles } from './image-input.js'
 import { SlidingTabs, useDialogClose, useDirection } from './motion.jsx'
+import { CoverGenerationPicker } from './cover-generation-picker.jsx'
 import { VisionUnsupportedNotice } from './vision-notice.jsx'
 import { visionNoticeText } from './vision-notice.js'
 import {
@@ -185,12 +186,19 @@ export function CustomCoverStyleWizard() {
   const wizard = useStudio(s => s.customCoverWizard)
   const coverStyles = useStudio(s => s.coverStyles)
   const currentArticle = useStudio(s => s.data?.current)
+  const settings = useStudio(s => s.settings)
 
   const mode = wizard?.mode ?? 'create'
   const styleId = wizard?.styleId ?? null
   const visionSupport = coverStyles?.visionSupport ?? null
   const activeTestJob = coverStyles?.activeTestJob ?? null
   const testRunning = activeTestJob?.status === 'running'
+
+  // 试生成样图用的生图服务商与模型：默认沿用全局设置，可在弹窗里临时换，只影响这次试生成。
+  const [generation, setGeneration] = React.useState(() => ({
+    provider: settings?.coverProvider ?? 'ark',
+    model: '',
+  }))
 
   const [loading, setLoading] = React.useState(Boolean(mode === 'edit' && styleId && !wizard?.draftSession))
   const [step, setStep] = React.useState(() => wizard?.draftSession?.step ?? (mode === 'edit' ? 2 : 1))
@@ -431,6 +439,8 @@ export function CustomCoverStyleWizard() {
         testTitle: cleanTitle,
         testMarkdown: matchesCurrentArticle ? articlePreviewMarkdown(currentArticle) : '',
         resolution,
+        provider: generation.provider,
+        model: generation.model,
       })
       if (job?.jobId) setTestJobId(job.jobId)
     } catch (err) {
@@ -764,6 +774,13 @@ export function CustomCoverStyleWizard() {
                     onChange={e => setTestTitle(e.target.value)}
                   />
                 </label>
+
+                <CoverGenerationPicker
+                  provider={generation.provider}
+                  model={generation.model}
+                  disabled={testRunning || Boolean(busy)}
+                  onChange={next => setGeneration(prev => ({ ...prev, ...next }))}
+                />
 
                 <div className="ws-custom-cover-test-bar">
                   <SlidingTabs activeKey={resolution} className="ws-cover-segments" role="radiogroup" aria-label="试生成分辨率">

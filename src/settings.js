@@ -1,4 +1,5 @@
-import { COVER_PROVIDERS, modelsFor } from './cover-options.js'
+import { COVER_PROVIDERS, modelsFor, providerMeta } from './cover-options.js'
+import { coverModelsFor } from './cover-generation-choice.js'
 import { normalizeGeminiBaseUrl, normalizeOpenAIBaseUrl } from './cover.js'
 import { DEFAULT_PERSONA, normalizePersona, PERSONA_GENDERS, PERSONA_OUTFITS } from './cover-persona.js'
 import { findBlocked, loadCoverBlocklist } from './cover-prompt.js'
@@ -393,6 +394,17 @@ export function publicSettings(settings, options = {}) {
     openaiModel: settings.openaiModel,
     openaiKeySet: Boolean(settings.openaiKey) || Boolean(keySet.openai),
     openaiBaseUrl: settings.openaiBaseUrl,
+    // 自定义封面/插图风格试生成时可临时选的服务商与模型清单（密钥只给就绪状态，不给明文）
+    coverProviders: COVER_PROVIDERS.map(provider => {
+      const meta = providerMeta(provider.id)
+      return {
+        id: provider.id,
+        name: provider.name,
+        subtitle: meta.subtitle,
+        keySet: Boolean(settings[meta.keyField]) || Boolean(keySet[provider.id]),
+        models: coverModelsFor(provider.id),
+      }
+    }),
     portraitUrl: settings.portraitUrl,
     persona: settings.persona ?? DEFAULT_PERSONA,
     portraitIsAuthorSample: settings.portraitUrl === AUTHOR_SAMPLE_PORTRAIT,

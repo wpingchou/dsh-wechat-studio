@@ -1,7 +1,8 @@
 // 自定义正文插图风格的测试正文拆图与样图试生成。
 import { callModel, extractJson } from './ai.js'
 import { generateCoverImage } from './cover.js'
-import { COVER_PROVIDER_META, INLINE_IMAGE_SIZES } from './cover-options.js'
+import { INLINE_IMAGE_SIZES } from './cover-options.js'
+import { resolveCoverGenerationChoice } from './cover-generation-choice.js'
 import { buildInlineDiagramPrompt } from './inline-assets.js'
 import { DIAGRAM_KINDS } from './inline-diagrams.js'
 import {
@@ -138,6 +139,7 @@ export async function previewCustomInlineStyle(ctx, root, settings, {
   testMarkdown = '',
   styleReferenceImage = null,
   prebuiltDiagram = null,
+  generation = null,
   onStage,
 } = {}, fetchImpl = fetch) {
   const validated = validateCustomInlineStylePreviewDraft(draft)
@@ -146,12 +148,13 @@ export async function previewCustomInlineStyle(ctx, root, settings, {
   if (markdown.length > CUSTOM_INLINE_STYLE_LIMITS.maxTestMarkdown) {
     throw httpError(400, `测试正文不能超过 ${CUSTOM_INLINE_STYLE_LIMITS.maxTestMarkdown} 字。`)
   }
-  const provider = settings?.coverProvider || 'ark'
-  const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
-  if (!meta || !Object.hasOwn(INLINE_IMAGE_SIZES, provider)) throw httpError(400, '请选择有效的生图提供方。')
+  const choice = resolveCoverGenerationChoice(settings, generation)
+  const provider = choice.provider
+  const meta = choice.meta
+  if (!Object.hasOwn(INLINE_IMAGE_SIZES, provider)) throw httpError(400, '请选择有效的生图提供方。')
   const apiKey = settings?.[meta.keyField]
-  const model = settings?.[meta.modelField]
-  const baseUrl = meta.baseUrlField ? settings[meta.baseUrlField] : ''
+  const model = choice.model
+  const baseUrl = choice.baseUrl
   if (!apiKey) throw httpError(400, meta.missingKeyError)
 
   let referenceImage = null

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { COVER_PROVIDER_META, COVER_RESOLUTIONS, COVER_FORMATS, MAX_COVER_COUNT, providerFormats, providerMeta } from './cover-options.js'
+import { COVER_RESOLUTIONS, COVER_FORMATS, MAX_COVER_COUNT, providerFormats, providerMeta } from './cover-options.js'
+import { resolveCoverGenerationChoice } from './cover-generation-choice.js'
 import { resolveCoverKeySet, resolveCoverProviderKey } from './credentials.js'
 // dsh-wechat-studio host 半片：/wechat-studio/* 接口。
 import { dirname, join, resolve, sep } from 'node:path'
@@ -1775,9 +1776,9 @@ export async function route(deps, req, res) {
         return json(res, 400, { error: `提示词模板包含封面禁用词「${blocked}」，请修改后再试生成。` })
       }
       const settings = await readSettings(store.root)
-      const provider = settings.coverProvider
-      const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
-      if (!meta) return json(res, 400, { error: '请选择有效的生图提供方。' })
+      const choice = resolveCoverGenerationChoice(settings, { provider: body.provider, model: body.model })
+      const provider = choice.provider
+      const meta = choice.meta
       const apiKey = (await resolveCoverProviderKey(provider, settings, ctx)).key
       if (!apiKey) return json(res, 400, { error: meta.missingKeyError })
 
@@ -1801,6 +1802,7 @@ export async function route(deps, req, res) {
             testMarkdown: body.testMarkdown,
             resolution,
             styleReferenceImage: body.styleReferenceImage ?? null,
+            generation: { provider: choice.provider, model: choice.model },
             onStage: stage => { job.stage = stage },
           }, deps.fetchImpl)
           job.result = {
@@ -1866,9 +1868,9 @@ export async function route(deps, req, res) {
         return json(res, 400, { error: `测试正文不能超过 ${CUSTOM_INLINE_STYLE_LIMITS.maxTestMarkdown} 字。` })
       }
       const settings = await readSettings(store.root)
-      const provider = settings.coverProvider
-      const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
-      if (!meta) return json(res, 400, { error: '请选择有效的生图提供方。' })
+      const choice = resolveCoverGenerationChoice(settings, { provider: body.provider, model: body.model })
+      const provider = choice.provider
+      const meta = choice.meta
       const apiKey = (await resolveCoverProviderKey(provider, settings, ctx)).key
       if (!apiKey) return json(res, 400, { error: meta.missingKeyError })
       const runningNow = findRunningInlineTestJob(store)
@@ -1886,6 +1888,7 @@ export async function route(deps, req, res) {
             draft: body.draft,
             testMarkdown,
             styleReferenceImage: body.styleReferenceImage ?? null,
+            generation: { provider: choice.provider, model: choice.model },
             onStage: stage => { job.stage = stage },
           }, deps.fetchImpl)
           job.result = {
