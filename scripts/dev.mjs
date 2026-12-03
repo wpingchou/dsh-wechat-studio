@@ -236,8 +236,13 @@ const services = {
   connection: { requestRejection: () => undefined },
 }
 // 假的朱雀接口：密钥填 bad 报 401；含「不仅」的那行判 AI，含「值得一提」的判疑似，其余判人工
+// 图片图床默认也走假响应，让预览完全离线；设 DEV_IMAGE_HOST_LIVE=1 时把真实上传放出去，
+// 方便在预览里验证自己配的图床（会真的用到你保存的凭证和存储空间）。
+const LIVE_IMAGE_HOST = process.env.DEV_IMAGE_HOST_LIVE === '1'
+const IMAGE_HOST_PATTERN = /cloudinary\.com|qiniup\.com|upyun\.com|aliyuncs\.com|myqcloud\.com|ufileos\.com|bcebos\.com/
 const fetchImpl = async (url, init) => {
   const send = (status, body) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) })
+  if (LIVE_IMAGE_HOST && IMAGE_HOST_PATTERN.test(String(url))) return fetch(url, init)
   if (url === 'https://registry.npmjs.org/dsh-wechat-studio/latest' || url === 'https://registry.npmmirror.com/dsh-wechat-studio/latest') {
     return Response.json({ version: process.env.DEV_LATEST_VERSION || currentVersion })
   }
@@ -254,9 +259,9 @@ const fetchImpl = async (url, init) => {
   if (/^https:\/\/[^.]+\.oss-[^.]+\.aliyuncs\.com\//.test(url) || /^https:\/\/[^.]+\.cos\.[^.]+\.myqcloud\.com\//.test(url)) {
     return new Response('', { status: 200 })
   }
-  // 七牛云：表单直传，返回 key
+  // 七牛云：表单直传，回一个 hash；key 由客户端自己算，模拟端点不乱报
   if (url.startsWith('https://upload.qiniup.com/')) {
-    return Response.json({ key: 'dsh-wechat-studio/inline-demo.png', hash: 'Fh' })
+    return Response.json({ hash: 'Fh' })
   }
   if (init.headers?.authorization === 'Bearer bad') return send(401, { error: { message: 'invalid api key' } })
   const lines = JSON.parse(init.body).text.split('\n').filter(line => line.trim())
