@@ -250,6 +250,14 @@ const fetchImpl = async (url, init) => {
   if (url === 'https://api.cloudinary.com/v1_1/demo/image/upload') {
     return Response.json({ secure_url: 'https://res.cloudinary.com/demo/image/upload/v1/inline-demo.png' })
   }
+  // 阿里云 OSS / 腾讯云 COS：PUT 直传，成功返回空体
+  if (/^https:\/\/[^.]+\.oss-[^.]+\.aliyuncs\.com\//.test(url) || /^https:\/\/[^.]+\.cos\.[^.]+\.myqcloud\.com\//.test(url)) {
+    return new Response('', { status: 200 })
+  }
+  // 七牛云：表单直传，返回 key
+  if (url.startsWith('https://upload.qiniup.com/')) {
+    return Response.json({ key: 'dsh-wechat-studio/inline-demo.png', hash: 'Fh' })
+  }
   if (init.headers?.authorization === 'Bearer bad') return send(401, { error: { message: 'invalid api key' } })
   const lines = JSON.parse(init.body).text.split('\n').filter(line => line.trim())
   const segment_labels = lines.map((text, order) => ({ text, order, label: text.includes('不仅') ? 1 : text.includes('值得一提') ? 2 : 0, conf: text.includes('不仅') ? 0.97 : text.includes('值得一提') ? 0.71 : 0.9 }))

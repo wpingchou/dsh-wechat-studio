@@ -81,7 +81,7 @@ test('DraftHome 归档稿件删除交互：仅归档页显示删除，点击弹�
     mp: { name: '', headImg: '' },
     fixedLines: [],
     zhuqueReady: false,
-    cloudinaryReady: false,
+    imageHostReady: false,
     hasPersonalStyle: false,
     personalStyleScopes: [],
     articles,

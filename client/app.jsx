@@ -22,6 +22,7 @@ import { hasUnsavedDeriveDrafts } from './derive-draft-model.js'
 import { DeriveView } from './derive.jsx'
 import { canDeleteDraft, isDraftReady, readMinutes, summarizeDraftHome } from './draft-home-model.js'
 import { FeedCardPreview } from './feed-preview.jsx'
+import { imageHostPatch, imageHostSecretSet, imageHostView } from './image-host-model.js'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
 import { MarkdownImportFields } from './markdown-import.jsx'
@@ -2062,7 +2063,7 @@ function ArticleSummaryEditor({ article, busy }) {
   )
 }
 
-function ArticleInfoPane({ article, cloudinaryReady }) {
+function ArticleInfoPane({ article, imageHostReady }) {
   const busy = Boolean(article.job)
   const hasDirectModel = useStudio(s => Boolean(s.data?.model))
   const pending = useStudio(s => s.pending)
@@ -2081,7 +2082,7 @@ function ArticleInfoPane({ article, cloudinaryReady }) {
     setState({ dialog: 'reimport', reimportArticleId: article.id })
   }
   return <>
-    <SourceBagCard article={article} cloudinaryReady={cloudinaryReady} />
+    <SourceBagCard article={article} imageHostReady={imageHostReady} />
     <InsightsContextCard article={article} />
     <section className="ws-sec">
       <div className="ws-sec-head">
@@ -2239,7 +2240,7 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
 
 const SIDE_TABS = [['article', '文章'], ['images', '配图'], ['quality', '质检']]
 
-function SidePane({ article, tab, onTab, tabId, flagged, retest, ready, reviewTarget, onReviewJump, cloudinaryReady, unsavedCount }) {
+function SidePane({ article, tab, onTab, tabId, flagged, retest, ready, reviewTarget, onReviewJump, imageHostReady, unsavedCount }) {
   const pendingCount = flagged + retest + (article.preflight?.counts?.blocking ?? 0)
   return <aside className="ws-side" aria-label="稿面工具">
     <div className="ws-side-tabs">
@@ -2261,9 +2262,9 @@ function SidePane({ article, tab, onTab, tabId, flagged, retest, ready, reviewTa
     </div>
     {SIDE_TABS.map(([id]) => <div key={id} role="tabpanel" id={tabId + '-panel-' + id}
       aria-labelledby={tabId + '-' + id} className={`ws-side-content ${id === 'images' ? 'ws-images-panel' : ''}`} hidden={tab !== id} tabIndex={0}>
-      {id === 'article' ? <ArticleInfoPane article={article} cloudinaryReady={cloudinaryReady} /> : id === 'images' ? <>
+      {id === 'article' ? <ArticleInfoPane article={article} imageHostReady={imageHostReady} /> : id === 'images' ? <>
         <CoverPane article={article} />
-        <InlineDiagramPane article={article} cloudinaryReady={cloudinaryReady} onReviewJump={onReviewJump} unsavedCount={unsavedCount} />
+        <InlineDiagramPane article={article} imageHostReady={imageHostReady} onReviewJump={onReviewJump} unsavedCount={unsavedCount} />
         <SvgCardsPane article={article} reviewTarget={reviewTarget} unsavedCount={unsavedCount} onReviewJump={onReviewJump} />
       </> : <QualityPane article={article} ready={ready} reviewTarget={reviewTarget} onReviewJump={onReviewJump} unsavedCount={unsavedCount} />}
     </div>)}
@@ -3084,7 +3085,7 @@ function SettingsDialog({ onOpenPlugin }) {
   const update = useStudio(s => s.update)
   const settingsPage = useStudio(s => s.settingsPage)
   const [page, setPage] = React.useState(settingsPage ?? 'brand')
-  const [cloudinary, setCloudinary] = React.useState({})
+  const [imageHost, setImageHost] = React.useState({})
   const [brand, setBrand] = React.useState({})
   const [coverProvider, setCoverProvider] = React.useState(null)
   const [coverModels, setCoverModels] = React.useState({})
@@ -3122,11 +3123,18 @@ function SettingsDialog({ onOpenPlugin }) {
   const providerValue = coverProvider ?? settings.coverProvider
   const pMeta = providerMeta(providerValue)
   const portraitConfigured = Boolean((portraitUrl ?? settings.portraitUrl ?? '').trim())
+  // 图床：设置页按当前选中的服务商渲染对应字段
+  const hostView = imageHostView(settings, imageHost.provider)
+  const hostProviders = settings.imageHostProviders ?? []
+  const hostProviderId = hostView.providerId
+  const hostMeta = hostView.meta
+  const hostFields = hostView.fields
+  const hostSecretSet = key => imageHostSecretSet(settings, key)
   const pages = [
     { id: 'brand', group: '账号与形象', title: '公众号品牌', icon: 'doc', description: '设置开头横幅和文末关注卡的品牌文案。' },
     { id: 'persona', group: '账号与形象', title: 'IP 人物形象', icon: 'user', description: '设置封面中出现的人物参考图、性别、服装与外貌补充。', ready: portraitConfigured, readyLabel: portraitConfigured ? '已设参考图' : '随机人物' },
     { id: 'cover', group: '视觉与媒体', title: '生图模型', icon: 'spark', description: pMeta.description, ready: settings[pMeta.keySetField], link: pMeta.link, linkLabel: pMeta.linkLabel },
-    { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '将飞书图片自动转存到 Cloudinary，供排版预览使用。', ready: Boolean(settings.cloudinary?.cloudName && settings.cloudinary?.apiKey && settings.cloudinary?.apiSecretSet), link: 'https://console.cloudinary.com/settings/api-keys', linkLabel: 'Cloudinary API Keys' },
+    { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: `将飞书图片自动转存到${hostMeta?.label ?? '图床'}，供排版预览使用。`, ready: Boolean(settings.imageHost?.ready), link: hostMeta?.link, linkLabel: hostMeta?.linkLabel },
     { id: 'quality', group: '质检与发布', title: '朱雀质检', icon: 'scan', description: '管理检测凭证和需要排除的固定文案。', ready: settings.zhuqueKeySet, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
     { id: 'preflight', group: '质检与发布', title: '发布体检', icon: 'check', description: '配置本地发布防踩坑体检的自定义提醒词（仅提醒，不阻断发布）。' },
     { id: 'mp', group: '质检与发布', title: '公众号凭证', icon: 'key', description: '配置公众号的 AppID 和 AppSecret，用于一键推送排版好的内容到草稿箱。', ready: settings.mp?.appSecretSet, link: 'https://developers.weixin.qq.com/platform', linkLabel: '微信开发者平台' },
@@ -3154,8 +3162,7 @@ function SettingsDialog({ onOpenPlugin }) {
     // 只有改过才提交，避免把读到的旧值（可能是作者示例照片）再写一遍
     if (portraitUrl !== null) out.portraitUrl = portraitUrl
     if (key.trim()) out.zhuqueKey = key.trim()
-    out.cloudinary = { ...cloudinary }
-    if (out.cloudinary.apiSecret === '') delete out.cloudinary.apiSecret
+    out.imageHost = imageHostPatch(settings, imageHost, imageHost.provider)
     out.mp = { ...(mp ?? {}) }
     if (out.mp.appSecret === '') delete out.mp.appSecret
     return out
@@ -3271,7 +3278,7 @@ function SettingsDialog({ onOpenPlugin }) {
                 const showPreview = /^https:\/\//.test(previewUrl) && !portraitPreviewFailed
                 const updatePreview = value => { setPortraitPreview(value); setPortraitPreviewFailed(false) }
                 const personaValue = { ...settings.persona, ...persona }
-                const cloudReady = Boolean(settings.cloudinary?.cloudName && settings.cloudinary?.apiKey && settings.cloudinary?.apiSecretSet)
+                const cloudReady = Boolean(settings.imageHost?.ready)
                 const pick = async file => {
                   if (!file) return
                   if (file.size > 10 * 1024 * 1024) { toast('照片不能超过 10 MB。', true); return }
@@ -3299,7 +3306,7 @@ function SettingsDialog({ onOpenPlugin }) {
                     {showPreview ? <img className="ws-portrait-thumb" src={previewUrl} alt="参考图预览"
                       referrerPolicy="no-referrer" onError={() => setPortraitPreviewFailed(true)} /> : null}
                     {portraitPreviewFailed ? <span className="ws-warn ws-small">这张图打不开，请检查地址是否公网可访问。</span> : null}
-                    <span className="ws-muted ws-small">{cloudReady ? '上传后会转存到你的 Cloudinary，再点保存生效。' : '上传本地照片需要先在「图片图床」配置 Cloudinary；也可以直接粘贴图片地址。'}</span>
+                    <span className="ws-muted ws-small">{cloudReady ? `上传后会转存到你的${hostMeta?.label ?? '图床'}，再点保存生效。` : '上传本地照片需要先在「图片图床」配置图床；也可以直接粘贴图片地址。'}</span>
                   </div>
                   <p className="ws-muted ws-small">建议用清晰的正脸半身照（能看到上衣），选「沿用参考图衣服」即可保留原穿搭；如果只传了头像，下面服装改选「简约纯色上衣」。留空则每次随机生成人物。</p>
                   <label className="ws-field"><span>人物性别</span>
@@ -3327,14 +3334,23 @@ function SettingsDialog({ onOpenPlugin }) {
               })()}
             </fieldset>
             <fieldset className="ws-group ws-settings-fields" hidden={page !== 'storage'}>
-              {['cloudName', 'apiKey', 'apiSecret'].map((field, index) => (
-                <label className="ws-field" key={field}><span>{['Cloud Name', 'API Key', 'API Secret'][index]}</span>
-                  <input type={field === 'apiSecret' ? 'password' : 'text'} autoComplete="off" spellCheck={false}
-                    value={cloudinary[field] ?? settings.cloudinary?.[field] ?? ''}
-                    placeholder={field === 'apiSecret' && settings.cloudinary?.apiSecretSet ? '已保存，留空表示不改' : ''}
-                    onChange={e => setCloudinary({ ...cloudinary, [field]: e.target.value })} />
+              <label className="ws-field"><span>图床服务</span>
+                <select value={hostProviderId} onChange={e => setImageHost({ ...imageHost, provider: e.target.value })}>
+                  {hostProviders.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </select>
+              </label>
+              {hostMeta?.description ? <p className="ws-muted ws-small">{hostMeta.description}</p> : null}
+              {hostFields.map(field => (
+                <label className="ws-field" key={field.key}>
+                  <span>{field.label}{hostSecretSet(field.key) ? <em className="ws-ok">已保存，留空表示不改</em> : null}</span>
+                  <input type={field.secret ? 'password' : 'text'} autoComplete="off" spellCheck={false}
+                    value={imageHost[field.key] ?? settings.imageHost?.[field.key] ?? ''}
+                    placeholder={field.placeholder}
+                    onChange={e => setImageHost({ ...imageHost, [field.key]: e.target.value })} />
+                  {field.help ? <p className="ws-muted ws-small">{field.help}</p> : null}
                 </label>
               ))}
+              <p className="ws-muted ws-small">密钥只存在这台电脑上，不会回传给页面。对象存储的 Bucket 需要设为「公有读私有写」，正文里的图片才能被读者看到。</p>
             </fieldset>
 
             <fieldset className="ws-group ws-settings-fields" hidden={page !== 'quality'}>
@@ -3934,7 +3950,7 @@ function PaperModule({ data }) {
             : view === 'derive' ? <DeriveView article={article} brand={data.brand} />
               : <Paper article={article} reviewTarget={reviewTarget} reviewPulse={reviewPulse} searchMatchedIds={searchMatchedIds} />}
         </main>
-        {view === 'paper' ? <SidePane key={article.id} article={article} tab={sideTab} onTab={selectSideTab} tabId={sideTabId} flagged={flagged} retest={retest} ready={data.zhuqueReady} reviewTarget={reviewTarget} onReviewJump={jumpToReview} cloudinaryReady={data.cloudinaryReady} unsavedCount={unsavedParagraphCount(article)} /> : null}
+        {view === 'paper' ? <SidePane key={article.id} article={article} tab={sideTab} onTab={selectSideTab} tabId={sideTabId} flagged={flagged} retest={retest} ready={data.zhuqueReady} reviewTarget={reviewTarget} onReviewJump={jumpToReview} imageHostReady={data.imageHostReady} unsavedCount={unsavedParagraphCount(article)} /> : null}
       </div>
     </>
   )
@@ -4347,7 +4363,7 @@ export function Studio({ onOpenPlugin }) {
       {dialog === 'cover-history' && data?.current ? <CoverHistoryDialog key={data.current.id} article={data.current} /> : null}
       {dialog === 'cover-prompt' && data?.current?.cover?.prompt ? <CoverPromptDialog key={data.current.cover.id} article={data.current} /> : null}
       {dialog === 'cover' && data?.current ? <CoverStyleDialog key={data.current.id} article={data.current} /> : null}
-      {dialog?.type === 'inline-diagram' && data?.current ? <InlineDiagramDialog key={`${data.current.id}:${dialog.mode}:${dialog.diagramId ?? 'blocks'}`} article={data.current} cloudinaryReady={data.cloudinaryReady} /> : null}
+      {dialog?.type === 'inline-diagram' && data?.current ? <InlineDiagramDialog key={`${data.current.id}:${dialog.mode}:${dialog.diagramId ?? 'blocks'}`} article={data.current} imageHostReady={data.imageHostReady} /> : null}
       {dialog === 'reimport' && data?.current?.id === reimportArticleId ? <ReimportDialog key={reimportArticleId} article={data.current} /> : null}
       {dialog === 'new' ? <NewDialog /> : null}
       {dialog === 'style-wizard' ? <WritingStyleWizard /> : null}

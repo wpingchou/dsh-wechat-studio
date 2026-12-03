@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
-import { MAX_LOCAL_IMAGE, uploadLocalImage } from '../src/cloudinary.js'
+import { MAX_LOCAL_IMAGE, uploadLocalImage } from '../src/image-host.js'
 
 const CONFIG = { cloudName: 'demo', apiKey: 'cloud-key', apiSecret: 'cloud-secret' }
 const PUBLIC_URL = 'https://res.cloudinary.com/demo/image/upload/v1/dsh-wechat-studio/local-demo.png'

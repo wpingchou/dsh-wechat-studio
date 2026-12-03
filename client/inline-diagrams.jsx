@@ -107,7 +107,7 @@ function DiagramCard({ article, diagram, onReviewJump }) {
   </article>
 }
 
-export function InlineDiagramPane({ article, cloudinaryReady, onReviewJump, unsavedCount }) {
+export function InlineDiagramPane({ article, imageHostReady, onReviewJump, unsavedCount }) {
   const pending = useStudio(s => s.pending)
   const diagrams = article.inlineDiagrams ?? []
   const active = diagrams.filter(item => item.status !== 'ignored')
@@ -127,7 +127,7 @@ export function InlineDiagramPane({ article, cloudinaryReady, onReviewJump, unsa
     {article.inlineDiagramJob?.kind === 'insert' ? <p className="ws-shimmer" role="status">{article.inlineDiagramJob.stage === 'inserting' ? '正在确认锚点并插入…' : '正在上传图床并核对段落…'}</p> : null}
     {article.inlineDiagramMessage ? <p className={article.inlineDiagramMessage.error ? 'ws-warn' : 'ws-muted ws-small'} role="status">{article.inlineDiagramMessage.text}</p> : null}
     {article.inlineDiagramStyleWarnings?.map((warning, index) => <p className="ws-warn" role="status" key={index}>{warning}</p>)}
-    {!cloudinaryReady && active.some(item => item.assetId && !item.publicUrl) ? <p className="ws-hint">图床尚未配置，未上传的生成图仍保留在本机。<button type="button" className="ws-link" onClick={() => openSettings('storage')}>去设置</button></p> : null}
+    {!imageHostReady && active.some(item => item.assetId && !item.publicUrl) ? <p className="ws-hint">图床尚未配置，未上传的生成图仍保留在本机。<button type="button" className="ws-link" onClick={() => openSettings('storage')}>去设置</button></p> : null}
     <div className="ws-inline-list">
       {active.map(diagram => <DiagramCard key={diagram.id} article={article} diagram={diagram} onReviewJump={onReviewJump} />)}
     </div>
@@ -290,10 +290,10 @@ function BlockDialog({ article, diagram, onClose }) {
   </InlineModal>
 }
 
-function InsertDialog({ article, diagram, cloudinaryReady, onClose }) {
+function InsertDialog({ article, diagram, imageHostReady, onClose }) {
   const [acceptStale, setAcceptStale] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
-  const canInsert = cloudinaryReady || Boolean(diagram.publicUrl)
+  const canInsert = imageHostReady || Boolean(diagram.publicUrl)
   const submit = async event => {
     event.preventDefault()
     if (!canInsert || !diagram.currentAnchorHash || (diagram.stale && !acceptStale) || busy) return
@@ -307,7 +307,7 @@ function InsertDialog({ article, diagram, cloudinaryReady, onClose }) {
       <div className="ws-dialog-head"><h2 className="ws-dialog-title">确认插入正文</h2><CloseButton onClose={requestClose} /></div>
       <img className="ws-inline-confirm-image" src={imageUrl(article, diagram)} alt={diagram.title} />
       <div className="ws-inline-target"><strong>插入到第 {diagram.anchorNumber} 段后</strong><p>{diagram.anchorExcerpt}</p></div>
-      <p className="ws-muted ws-small">{diagram.publicUrl ? '这张图片已有可发表的 Cloudinary 地址，本次直接复用，不会重复上传。' : '图床去向：已配置的 Cloudinary。取得可发表的 HTTPS 地址后，才会在正文中插入普通 Markdown 图片。'}</p>
+      <p className="ws-muted ws-small">{diagram.publicUrl ? '这张图片已有可发表的图床地址，本次直接复用，不会重复上传。' : '图床去向：设置里选好的图床。取得可发表的 HTTPS 地址后，才会在正文中插入普通 Markdown 图片。'}</p>
       {diagram.stale ? <label className="ws-inline-stale"><input type="checkbox" checked={acceptStale} onChange={event => setAcceptStale(event.target.checked)} />段落已改动，我确认继续使用这张按原文生成的旧图</label> : null}
       {!canInsert ? <p className="ws-warn">尚未配置图床。图片已保留，配置后可以直接插入。<button type="button" className="ws-link" onClick={() => openSettings('storage')}>去设置</button></p> : null}
       <div className="ws-dialog-foot">
@@ -319,7 +319,7 @@ function InsertDialog({ article, diagram, cloudinaryReady, onClose }) {
   </InlineModal>
 }
 
-export function InlineDiagramDialog({ article, cloudinaryReady }) {
+export function InlineDiagramDialog({ article, imageHostReady }) {
   const dialog = useStudio(s => s.dialog)
   const onClose = () => setState({ dialog: null })
   const diagram = dialog.diagramId ? article.inlineDiagrams?.find(item => item.id === dialog.diagramId) : null
@@ -327,7 +327,7 @@ export function InlineDiagramDialog({ article, cloudinaryReady }) {
   if (!diagram) return null
   if (dialog.mode === 'reanchor') return <BlockDialog article={article} diagram={diagram} onClose={onClose} />
   if (dialog.mode === 'generate') return <GenerateDialog article={article} diagram={diagram} onClose={onClose} />
-  if (dialog.mode === 'insert') return <InsertDialog article={article} diagram={diagram} cloudinaryReady={cloudinaryReady} onClose={onClose} />
+  if (dialog.mode === 'insert') return <InsertDialog article={article} diagram={diagram} imageHostReady={imageHostReady} onClose={onClose} />
   return <InlineModal label={`预览插图：${diagram.title}`} onClose={onClose} className="ws-inline-preview-dialog">
     {requestClose => <>
       <div className="ws-dialog-head"><h2 className="ws-dialog-title">{diagram.title}</h2><CloseButton onClose={requestClose} /></div>

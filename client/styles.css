@@ -410,6 +410,7 @@ body[data-ds-dark-theme] .ws-root {
 .ws-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink2); }
 .ws-field :is(input, textarea) { padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); color: var(--ink); font-size: 14px; line-height: 22px; resize: vertical; }
 .ws-field :is(input, textarea):focus { outline: 0; border-color: var(--accent); }
+.ws-field select { width: 100%; min-height: 38px; padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); color: var(--ink); font-size: 14px; line-height: 22px; }
 .ws-toast { position: absolute; z-index: 70; left: 50%; bottom: 22px; transform: translateX(-50%); max-width: min(520px, 90%); padding: 9px 16px; border-radius: 999px; background: var(--primary); color: var(--on-primary); font-size: 13px; box-shadow: 0 8px 24px rgb(0 0 0 / .2); }
 .ws-toast.is-error { background: var(--bad); color: #fff; }
 

@@ -3179,13 +3179,14 @@ function safeExternalHref(url) {
 function copyTextForSourceNote(note) {
   if (note.kind === 'image' && note.image) {
     const caption = (note.text || note.image.name || '截图').replace(/[\r\n]+/g, ' ').trim()
-    if (note.image.cloudinaryUrl) return `![${caption}](${note.image.cloudinaryUrl})`
+    const hostedUrl = note.image.hostedUrl || note.image.cloudinaryUrl
+    if (hostedUrl) return `![${caption}](${hostedUrl})`
     return note.text?.trim() || `[截图：${caption}]`
   }
   return (note.text || note.link?.url || '').trim()
 }
 
-export function SourceBagCard({ article, cloudinaryReady }) {
+export function SourceBagCard({ article, imageHostReady }) {
   const sourceBag = article?.sourceBag
   const pending = useStudio(s => s.pending)
   const [expanded, setExpanded] = React.useState(() => (article?.blocks?.length ?? 0) === 0)
@@ -3329,7 +3330,7 @@ export function SourceBagCard({ article, cloudinaryReady }) {
                     const linkHref = note.kind === 'link' ? safeExternalHref(note.link?.url) : ''
                     const copyPayload = copyTextForSourceNote(note)
                     const insertingThis = insertingId === note.id
-                    const needsFallbackHint = isImage && !cloudinaryReady && !note.image?.cloudinaryUrl
+                    const needsFallbackHint = isImage && !imageHostReady && !(note.image?.hostedUrl || note.image?.cloudinaryUrl)
                     return (
                       <article key={note.id} className={`ws-source-bag-note${note.included === false ? ' is-excluded' : ''}`}>
                         {(note.pinned || note.included === false) ? (

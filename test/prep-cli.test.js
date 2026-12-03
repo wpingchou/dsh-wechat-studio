@@ -283,7 +283,7 @@ test('prep bag promote：执行对账、继承排期，并在 Cloudinary 配置/
     const articleB = stateAfterB.articles.find(a => a.id === promoteBRes.articleId)
     assert.ok(articleB.blocks.some(b => b.text.includes(`prep-assets/${assetB.assetId}.${assetB.ext}`)))
 
-    // Case C: 未配置 Cloudinary（独立工作区）-> 保留本地路径，--json 返回结构化 warnings，人类模式也打印 warnings
+    // Case C: 未配置图床（独立工作区）-> 保留本地路径，--json 返回结构化 warnings，人类模式也打印 warnings
     const uncfgDir = await mkdtemp(join(tmpdir(), 'ws-prep-cli-nocld-'))
     try {
       const imgCPath = join(uncfgDir, 'local.png')
@@ -304,7 +304,7 @@ test('prep bag promote：执行对账、继承排期，并在 Cloudinary 配置/
       const promoteHumanIo = makeIo()
       assert.equal(await runCli(['prep', 'bag', 'promote', bagCId, '--markdown', mdCPath, '--data-dir', uncfgDir], promoteHumanIo), 0)
       const humanOut = promoteHumanIo.read().out
-      assert.match(humanOut, /未配置 Cloudinary/)
+      assert.match(humanOut, /未配置图床/)
       assert.match(humanOut, /2026-11-28/)
 
       // 验证保留本地路径且仅创建 1 篇文章

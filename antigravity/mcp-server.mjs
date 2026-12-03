@@ -634,7 +634,18 @@ export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetc
     ui: {
       prefersBorder: false,
       csp: {
-        resourceDomains: [bridge.origin, 'https://res.cloudinary.com'],
+        // 图床可能是 Cloudinary，也可能是国内各家对象存储（域名可自定义）
+        resourceDomains: [
+          bridge.origin,
+          'https://res.cloudinary.com',
+          'https://*.aliyuncs.com',
+          'https://*.myqcloud.com',
+          'https://*.clouddn.com',
+          'https://*.upaiyun.com',
+          'https://*.vicp.net',
+          'https://*.ufileos.com',
+          'https://*.bcebos.com',
+        ],
         connectDomains: [bridge.origin],
         frameDomains: [bridge.origin],
       },

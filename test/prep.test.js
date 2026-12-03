@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm, stat, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { detectImageFormat, MAX_LOCAL_IMAGE } from '../src/cloudinary.js'
+import { detectImageFormat, MAX_LOCAL_IMAGE } from '../src/image-host.js'
 import {
   PREP_EMPTY,
   PREP_LIMITS,

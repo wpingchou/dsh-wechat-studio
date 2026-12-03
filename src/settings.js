@@ -3,6 +3,8 @@ import { normalizeGeminiBaseUrl, normalizeOpenAIBaseUrl } from './cover.js'
 import { DEFAULT_PERSONA, normalizePersona, PERSONA_GENDERS, PERSONA_OUTFITS } from './cover-persona.js'
 import { findBlocked, loadCoverBlocklist } from './cover-prompt.js'
 import { writeJsonAtomic } from './fs-json.js'
+import { DEFAULT_IMAGE_HOST_PROVIDER, IMAGE_HOST_PROVIDER_IDS, imageHostProviderViews, imageHostReady } from './image-hosts/index.js'
+import { DEFAULT_IMAGE_HOST_PREFIX } from './image-hosts/shared.js'
 import { STYLES, THEMES } from './layout.js'
 import { withFileLock } from './store.js'
 // 设置：存在 <DSH_HOME>/wechat-studio/settings.json（权限 600）。
@@ -36,6 +38,63 @@ const DEFAULT_BRAND = {
 export const AUTHOR_SAMPLE_PORTRAIT = 'https://r2.cloudnative101.net/assets/images/portrait.png'
 
 const brandField = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : ''
+
+// 图床配置：一家图床一份配置，凭证只留在本机。字段名三家统一（accessKeyId / accessKeySecret），
+// 页面上的叫法由各适配器自己给（OSS 叫 AccessKey，COS 叫 SecretId，七牛叫 AccessKey）。
+const IMAGE_HOST_FIELDS = [
+  'cloudName', 'apiKey', 'apiSecret',
+  'accessKeyId', 'accessKeySecret',
+  'bucket', 'region', 'endpoint', 'domain', 'prefix',
+]
+
+const imageHostField = (value, limit = 400) => typeof value === 'string' ? value.trim().slice(0, limit) : ''
+
+/**
+ * 读取图床配置。老版本只存了 `cloudinary`，这里自动迁到 `imageHost`。
+ * @param {object} saved - settings.json 里读到的原始内容。
+ * @returns {object} 归一化后的图床配置。
+ */
+function readImageHost(saved) {
+  const raw = saved?.imageHost && typeof saved.imageHost === 'object' && !Array.isArray(saved.imageHost) ? saved.imageHost : {}
+  const legacy = saved?.cloudinary && typeof saved.cloudinary === 'object' && !Array.isArray(saved.cloudinary) ? saved.cloudinary : {}
+  const provider = IMAGE_HOST_PROVIDER_IDS.includes(raw.provider) ? raw.provider : DEFAULT_IMAGE_HOST_PROVIDER
+  return {
+    provider,
+    cloudName: imageHostField(raw.cloudName) || imageHostField(legacy.cloudName),
+    apiKey: imageHostField(raw.apiKey) || imageHostField(legacy.apiKey),
+    apiSecret: imageHostField(raw.apiSecret) || imageHostField(legacy.apiSecret),
+    accessKeyId: imageHostField(raw.accessKeyId),
+    accessKeySecret: imageHostField(raw.accessKeySecret),
+    bucket: imageHostField(raw.bucket),
+    region: imageHostField(raw.region),
+    endpoint: imageHostField(raw.endpoint),
+    domain: imageHostField(raw.domain),
+    prefix: imageHostField(raw.prefix) || DEFAULT_IMAGE_HOST_PREFIX,
+  }
+}
+
+/**
+ * 校验图床配置里明显写错的字段。只拦格式错误，不强制必填项，
+ * 免得用户还没配完就存不下去。
+ * @param {object} host - 图床配置。
+ */
+function validateImageHost(host) {
+  if (host.cloudName && !/^[a-zA-Z0-9_-]+$/.test(host.cloudName)) {
+    throw Object.assign(new Error('Cloudinary Cloud Name 只能包含字母、数字、下划线和短横线。'), { status: 400 })
+  }
+  if (host.bucket && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}$/.test(host.bucket)) {
+    throw Object.assign(new Error('Bucket 名只能包含字母、数字、点、下划线和短横线。'), { status: 400 })
+  }
+  if (host.region && !/^[a-zA-Z0-9-]+$/.test(host.region)) {
+    throw Object.assign(new Error('地域只能包含字母、数字和短横线，例如 cn-hangzhou 或 ap-shanghai。'), { status: 400 })
+  }
+  for (const [field, label] of [['endpoint', 'Endpoint'], ['domain', '访问域名']]) {
+    const value = host[field]
+    if (value && !/^[a-zA-Z0-9.-]+$/.test(value)) {
+      throw Object.assign(new Error(`${label} 只能是域名，不要带 https:// 或路径。`), { status: 400 })
+    }
+  }
+}
 
 const lines = value => (Array.isArray(value) ? value.filter(v => typeof v === 'string').map(v => v.trim()).filter(Boolean).slice(0, 20) : null)
 
@@ -88,6 +147,7 @@ export async function readSettings(root) {
       )
     }
   }
+  const imageHost = readImageHost(saved)
   return {
     ...DEFAULTS, ...saved,
     style: STYLES.includes(saved.style) ? saved.style : null,
@@ -117,10 +177,12 @@ export async function readSettings(root) {
     })(),
     portraitUrl: typeof saved.portraitUrl === 'string' ? saved.portraitUrl : '',
     persona: normalizePersona(saved.persona),
+    imageHost,
+    // 兼容旧版本插件：老配置只认 cloudinary，这里始终和 imageHost 保持一致
     cloudinary: {
-      cloudName: typeof saved.cloudinary?.cloudName === 'string' ? saved.cloudinary.cloudName : '',
-      apiKey: typeof saved.cloudinary?.apiKey === 'string' ? saved.cloudinary.apiKey : '',
-      apiSecret: typeof saved.cloudinary?.apiSecret === 'string' ? saved.cloudinary.apiSecret : '',
+      cloudName: imageHost.cloudName,
+      apiKey: imageHost.apiKey,
+      apiSecret: imageHost.apiSecret,
     },
     fixedLines: lines(saved.fixedLines) ?? DEFAULTS.fixedLines,
     preflightWords: cleanPreflightWords(saved.preflightWords) ?? DEFAULTS.preflightWords,
@@ -232,13 +294,31 @@ export async function updateSettings(root, body) {
     }
     next.persona = persona
   }
+  if (body.imageHost && typeof body.imageHost === 'object') {
+    const patch = body.imageHost
+    if (typeof patch.provider === 'string') {
+      if (!IMAGE_HOST_PROVIDER_IDS.includes(patch.provider)) {
+        throw Object.assign(new Error(`不支持的图床：${patch.provider}（可选：${IMAGE_HOST_PROVIDER_IDS.join(', ')}）。`), { status: 400 })
+      }
+      next.imageHost.provider = patch.provider
+    }
+    for (const field of IMAGE_HOST_FIELDS) {
+      if (typeof patch[field] === 'string') next.imageHost[field] = imageHostField(patch[field])
+    }
+    if (!next.imageHost.prefix) next.imageHost.prefix = DEFAULT_IMAGE_HOST_PREFIX
+    validateImageHost(next.imageHost)
+  }
+  // 旧版接口只认 cloudinary 字段，这里仍然接受并同步到 imageHost
   if (body.cloudinary && typeof body.cloudinary === 'object') {
     for (const field of ['cloudName', 'apiKey', 'apiSecret']) {
-      if (typeof body.cloudinary[field] === 'string') next.cloudinary[field] = body.cloudinary[field].trim().slice(0, 400)
+      if (typeof body.cloudinary[field] === 'string') next.imageHost[field] = imageHostField(body.cloudinary[field])
     }
-    if (next.cloudinary.cloudName && !/^[a-zA-Z0-9_-]+$/.test(next.cloudinary.cloudName)) {
-      throw Object.assign(new Error('Cloudinary Cloud Name 只能包含字母、数字、下划线和短横线。'), { status: 400 })
-    }
+    validateImageHost(next.imageHost)
+  }
+  next.cloudinary = {
+    cloudName: next.imageHost.cloudName,
+    apiKey: next.imageHost.apiKey,
+    apiSecret: next.imageHost.apiSecret,
   }
   if (body.model && typeof body.model === 'object') {
     const provider = typeof body.model.provider === 'string' ? body.model.provider.trim().slice(0, 200) : ''
@@ -320,6 +400,21 @@ export function publicSettings(settings) {
       apiKey: settings.cloudinary?.apiKey ?? '',
       apiSecretSet: Boolean(settings.cloudinary?.apiSecret),
     },
+    imageHost: {
+      provider: settings.imageHost?.provider ?? DEFAULT_IMAGE_HOST_PROVIDER,
+      ready: imageHostReady(settings.imageHost),
+      cloudName: settings.imageHost?.cloudName ?? '',
+      apiKey: settings.imageHost?.apiKey ?? '',
+      apiSecretSet: Boolean(settings.imageHost?.apiSecret),
+      accessKeyId: settings.imageHost?.accessKeyId ?? '',
+      accessKeySecretSet: Boolean(settings.imageHost?.accessKeySecret),
+      bucket: settings.imageHost?.bucket ?? '',
+      region: settings.imageHost?.region ?? '',
+      endpoint: settings.imageHost?.endpoint ?? '',
+      domain: settings.imageHost?.domain ?? '',
+      prefix: settings.imageHost?.prefix ?? DEFAULT_IMAGE_HOST_PREFIX,
+    },
+    imageHostProviders: imageHostProviderViews(),
     mp: {
       name: settings.mp?.name ?? DEFAULT_MP.name,
       appId: settings.mp?.appId ?? DEFAULT_MP.appId,

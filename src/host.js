@@ -7,7 +7,8 @@ import { readFile, rm } from 'node:fs/promises'
 import { defaultSelection, listModels, modelInfo, modelOverride, modelStatus, modelVisionSupport, setModelOverride, skillSources } from './ai.js'
 import { BANNER_CHOICES, BANNER_STYLES, DEFAULT_BANNER } from './banner.js'
 import { blockKind, clearSchedule, correctPublishedAt, createArticle, fixPlan, HOOK_IDS, isCheckable, listMeta, markPublished, newId, revisionChanges, setSchedule, snapshot, splitMarkdown, toMarkdown, touch, undo, unpublish } from './article.js'
-import { MAX_LOCAL_IMAGE, transferFeishuImages, uploadInlineImage, uploadLocalImage } from './cloudinary.js'
+import { MAX_LOCAL_IMAGE, transferFeishuImages, uploadInlineImage, uploadLocalImage } from './image-host.js'
+import { imageHostConfig, imageHostReady } from './image-hosts/index.js'
 import { feishuImageUrls, replaceFeishuImages } from './markdown-images.js'
 import { applyMarkdownReimport, planMarkdownReimport } from './markdown-reimport.js'
 import { generateInlineImage, readInlineAsset, readInlineImage, removeInlineImageFiles, removeInlineImages, removeOrphanInlineImages, saveInlineImage } from './inline-assets.js'
@@ -850,7 +851,7 @@ function startInlineGeneration(deps, articleId, diagramId, style, styleName, set
   })
 }
 
-function startInlineInsertion(deps, articleId, diagramId, expectedAnchorHash, acceptStale, cloudinary) {
+function startInlineInsertion(deps, articleId, diagramId, expectedAnchorHash, acceptStale, imageHost) {
   startInlineJob(deps, articleId, { kind: 'insert', stage: 'uploading', diagramId }, async job => {
     const prepared = await deps.store.read().then(state => {
       const article = activeInlineArticle(state, articleId)
@@ -866,7 +867,7 @@ function startInlineInsertion(deps, articleId, diagramId, expectedAnchorHash, ac
     })
     if (!prepared.diagram.publicUrl && !prepared.existing) {
       const image = await readInlineImage(deps.store.root, prepared.diagram.assetId, prepared.diagram.format)
-      const publicUrl = await uploadInlineImage(image, cloudinary, { articleId, assetId: prepared.diagram.assetId }, deps.fetchImpl)
+      const publicUrl = await uploadInlineImage(image, imageHost, { articleId, assetId: prepared.diagram.assetId }, deps.fetchImpl)
       await deps.store.update(state => {
         const diagram = inlineRecord(activeInlineArticle(state, articleId), diagramId)
         if (diagram.assetId === prepared.diagram.assetId) diagram.publicUrl = publicUrl
@@ -910,7 +911,7 @@ function startImageImport(deps, article, urls) {
     const settings = await readSettings(store.root)
     let error
     try {
-      error = await transferFeishuImages(urls, settings.cloudinary, (url, result) => {
+      error = await transferFeishuImages(urls, imageHostConfig(settings), (url, result) => {
         progress.done++
         if (result) replacements.set(url, result)
       }, fetchImpl)
@@ -1039,7 +1040,7 @@ async function snapshotState(ctx, store, pipeline, prepStore, { selection = null
     mp: { name: settings.mp?.name ?? '', headImg: settings.mp?.headImg ?? '' },
     fixedLines: settings.fixedLines,
     zhuqueReady: Boolean(settings.zhuqueKey),
-    cloudinaryReady: Boolean(settings.cloudinary?.cloudName && settings.cloudinary?.apiKey && settings.cloudinary?.apiSecret),
+    imageHostReady: imageHostReady(imageHostConfig(settings)),
     hasPersonalStyle: styleState.active,
     personalStyleScopes: styleState.scopes,
     articles: state.articles.map(article => listMeta(article, { bannerReady: bannerView(article).ready })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -1398,7 +1399,7 @@ export async function route(deps, req, res) {
     if (article.archivedAt) return json(res, 409, { error: '归档稿件不能上传图片，请先恢复。' })
     const image = await readBuffer(req, MAX_LOCAL_IMAGE)
     const settings = await readSettings(store.root)
-    const publicUrl = await uploadLocalImage(image, settings.cloudinary, deps.fetchImpl)
+    const publicUrl = await uploadLocalImage(image, imageHostConfig(settings), deps.fetchImpl)
     return json(res, 200, { url: publicUrl })
   }
 
@@ -1407,7 +1408,7 @@ export async function route(deps, req, res) {
     // 生图接口的参考图不收动图；uploadLocalImage 为正文图片保留了 GIF，这里单独挡掉
     if (['GIF87a', 'GIF89a'].includes(image.toString('ascii', 0, 6))) return json(res, 400, { error: '参考照片请用 PNG、JPEG 或 WebP。' })
     const settings = await readSettings(store.root)
-    return json(res, 200, { url: await uploadLocalImage(image, settings.cloudinary, deps.fetchImpl) })
+    return json(res, 200, { url: await uploadLocalImage(image, imageHostConfig(settings), deps.fetchImpl) })
   }
 
   if (path === 'insights/import') {
@@ -1517,10 +1518,10 @@ export async function route(deps, req, res) {
       if (!['generated', 'inserted'].includes(diagram.status)) return json(res, 409, { error: '这条建议当前不能插入，请先恢复或重新生成。' })
       if (!diagram.assetId || diagram.format !== 'png') return json(res, 409, { error: '请先生成插图。' })
       const settings = await readSettings(store.root)
-      if (!diagram.publicUrl && (!settings.cloudinary?.cloudName || !settings.cloudinary?.apiKey || !settings.cloudinary?.apiSecret)) {
-        return json(res, 400, { error: '请先在设置中配置 Cloudinary；已生成的插图会保留，配置后可直接插入。' })
+      if (!diagram.publicUrl && !imageHostReady(imageHostConfig(settings))) {
+        return json(res, 400, { error: '请先在设置中配置图床；已生成的插图会保留，配置后可直接插入。' })
       }
-      startInlineInsertion(deps, article.id, diagram.id, body.expectedAnchorHash, body.acceptStale === true, settings.cloudinary)
+      startInlineInsertion(deps, article.id, diagram.id, body.expectedAnchorHash, body.acceptStale === true, imageHostConfig(settings))
       return ok()
     }
     case 'insights/experiment':
@@ -2738,17 +2739,18 @@ export async function route(deps, req, res) {
         const caption = String(note.text || note.image.name || '截图').replace(/[\r\n]+/g, ' ').trim()
         const safeAlt = caption.replace(/([\\[\]])/g, '\\$1')
         const settings = await readSettings(store.root)
-        const cloudinary = settings.cloudinary
-        const hasCloudinary = Boolean(cloudinary?.cloudName && cloudinary?.apiKey && cloudinary?.apiSecret)
-        if (hasCloudinary) {
-          if (note.image.cloudinaryUrl) {
-            uploadedUrl = note.image.cloudinaryUrl
+        const imageHost = imageHostConfig(settings)
+        if (imageHostReady(imageHost)) {
+          const cached = note.image.hostedUrl || note.image.cloudinaryUrl
+          if (cached) {
+            uploadedUrl = cached
           } else {
             const { buffer } = await readPrepAsset(store.root, note.image.assetId, note.image.ext)
-            uploadedUrl = await uploadLocalImage(buffer, cloudinary, deps.fetchImpl)
+            uploadedUrl = await uploadLocalImage(buffer, imageHost, deps.fetchImpl)
             await prepStore.update(state => {
               const target = state.notes.find(n => n.id === note.id)
               if (target?.image) {
+                target.image.hostedUrl = uploadedUrl
                 target.image.cloudinaryUrl = uploadedUrl
                 target.updatedAt = new Date().toISOString()
               }

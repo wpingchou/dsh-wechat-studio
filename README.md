@@ -385,11 +385,19 @@ wechat-studio draft push final.md --article <articleId> --dry-run --json
 | MiniMax | 生成封面图和正文插图（MiniMax H3 Image / Highspeed，支持 PNG/JPEG 与人物参考图） | 在「设置 → 封面生成」选择 MiniMax，填写国内开放平台（platform.minimax.cn）的 API Key 并选择生图模型。 |
 | Google Gemini | 生成封面图和正文插图（Nano Banana 2.1 / 2 / Pro，支持 PNG/JPEG 与人物参考图） | 在「设置 → 封面生成」选择 Google Gemini，填写 Google AI Studio 付费层级 API Key 并选择模型；可选填自定义 API 地址。 |
 | OpenAI | 生成封面图和正文插图（GPT Image 2.6 / 2.5 / 2 / 1.5，支持 PNG/JPEG 与人物参考图） | 在「设置 → 生图模型」选择 OpenAI，填写官方 Platform API Key 并选择模型；可选填自定义 API 地址。 |
-| Cloudinary | 转存飞书图片、上传本地图片，并在确认插入正文插图时取得可发表的 HTTPS 地址 | 在「设置 → 图片图床」填写 Cloud Name、API Key 和 API Secret。 |
+| Cloudinary | 转存飞书图片、上传本地图片，并在确认插入正文插图时取得可发表的 HTTPS 地址 | 在「设置 → 图片图床」选择 Cloudinary，填写 Cloud Name、API Key 和 API Secret。 |
+| 阿里云 OSS | 同上（国内图床，V4 签名） | 在「设置 → 图片图床」选择阿里云 OSS，填写 AccessKey ID/Secret、Bucket 与地域；可选填自定义 Endpoint、访问域名和路径前缀。 |
+| 腾讯云 COS | 同上（国内图床） | 在「设置 → 图片图床」选择腾讯云 COS，填写 SecretId/SecretKey、带 APPID 的 Bucket 与地域；可选填自定义访问域名和路径前缀。 |
+| 七牛云 Kodo | 同上（国内图床） | 在「设置 → 图片图床」选择七牛云 Kodo，填写 AccessKey/SecretKey、空间名，以及「空间管理 → 域名」里绑定的访问域名。 |
+| 又拍云 | 同上（国内图床） | 在「设置 → 图片图床」选择又拍云，填写操作员名/密码、空间名，以及「服务 → 云存储 → 域名」里绑定的访问域名。操作员要勾上「可写入」。 |
+| UCloud US3 | 同上（国内对象存储） | 在「设置 → 图片图床」选择 UCloud US3，填写公钥/私钥、空间名与地域（如 cn-bj）；可选填 Endpoint 域名、访问域名和路径前缀。 |
+| 百度智能云 BOS | 同上（国内对象存储，S3 兼容签名） | 在「设置 → 图片图床」选择百度智能云 BOS，填写 Access Key ID/Secret、Bucket 与地域代码（bj/gz/su/hkg 等）；可选填自定义访问域名和路径前缀。 |
 
-导入飞书 Markdown 后，图片会在后台转存，成功后正文使用 Cloudinary 的可访问地址。如果失败，可以在稿面重试。飞书链接过期时，请重新从飞书复制 Markdown。编辑正文时也可直接粘贴剪贴板图片，或在「插入 → 图片与图注 / 长图卡」中选择本地 PNG、JPEG、GIF、WebP（不超过 10 MB）；确认插入后上传到 Cloudinary，再写入普通 Markdown 图片。
+导入飞书 Markdown 后，图片会在后台转存，成功后正文使用图床的可访问地址。如果失败，可以在稿面重试。飞书链接过期时，请重新从飞书复制 Markdown。编辑正文时也可直接粘贴剪贴板图片，或在「插入 → 图片与图注 / 长图卡」中选择本地 PNG、JPEG、GIF、WebP（不超过 10 MB）；确认插入后上传到图床，再写入普通 Markdown 图片。
 
-**封面人物与服装**：开源版默认不带参考图；想让封面人物是自己，可在「设置 · 封面生成」上传清晰的正脸半身照（需先配置 Cloudinary）或粘贴公网 https 图片地址。服装支持三种模式：沿用参考图衣服（适合半身照）、简约纯色上衣（适合只传头像时按性别配衣）或自定义描述。不填参考图时，人物由性别和外貌补充文字生成，每次长相会不同。如果需要固定为作者同款服装，可在自定义描述里填写：
+**图床怎么选**：七家图床随时切换，设置页里选好服务商后按提示填凭证即可，密钥只存在本机。Cloudinary 适合海外读者和跨网络访问；国内读者多、图又大，建议用阿里云 OSS、腾讯云 COS、七牛云、又拍云、UCloud US3 或百度智能云 BOS（走 CDN 更快）。用对象存储时，记得把 Bucket 的 ACL 设成「公有读私有写」，否则正文里的图片读者打不开；七牛云和又拍云还必须在控制台给空间绑定访问域名，才能拼出图片的公开地址。已经上传过的老配置会自动沿用 Cloudinary，不需要重填。路径前缀决定文件在空间里的存放位置，默认 `dsh-wechat-studio`。命令行也可以配：`wechat-studio settings set --image-host-provider aliyun-oss --image-host-access-key-id … --image-host-access-key-secret … --image-host-bucket … --image-host-region cn-hangzhou`。
+
+**封面人物与服装**：开源版默认不带参考图；想让封面人物是自己，可在「设置 · 封面生成」上传清晰的正脸半身照（需先配置图床）或粘贴公网 https 图片地址。服装支持三种模式：沿用参考图衣服（适合半身照）、简约纯色上衣（适合只传头像时按性别配衣）或自定义描述。不填参考图时，人物由性别和外貌补充文字生成，每次长相会不同。如果需要固定为作者同款服装，可在自定义描述里填写：
 
 ```text
 an OVERSIZED, RELAXED-FIT heavyweight waffle-knit short-sleeve polo shirt in Midnight Green (#004953), dropped shoulders, wide loose sleeves, collar open with both buttons undone, visible waffle texture, similar to iPhone 11 Pro Midnight Green — NOT a fitted business polo
@@ -427,7 +435,7 @@ an OVERSIZED, RELAXED-FIT heavyweight waffle-knit short-sleeve polo shirt in Mid
 
 从旧版本升级时，首次启动会自动把 `state.json` 迁移到 `articles/` 目录，原文件改名为 `state.json.v1.bak`，无需手动操作。迁移后**不支持降级**：装回旧版本会看到空的稿件列表，旧版本里新写的内容也不会被新版本读取。如果必须回到旧版本，先退出插件，把 `state.json.v1.bak` 改名回 `state.json`；迁移后在新版本里做的修改不会带回去。
 
-未保存的段落文字和上次编辑位置保存在当前宿主的本地存储中。调用模型、朱雀、火山方舟、阿里云百炼、MiniMax、Google Gemini、OpenAI 或 Cloudinary 时，相应任务的数据会发送给所用服务。
+未保存的段落文字和上次编辑位置保存在当前宿主的本地存储中。调用模型、朱雀、火山方舟、阿里云百炼、MiniMax、Google Gemini、OpenAI 或图床（Cloudinary / 阿里云 OSS / 腾讯云 COS / 七牛云 / 又拍云 / UCloud US3 / 百度智能云 BOS）时，相应任务的数据会发送给所用服务。
 
 可覆盖的内置技能包括 [写作](skills/writer.md)、[标题](skills/headline.md)、[去 AI 味](skills/humanizer.md)、[朱雀流程](skills/zhuque.md)、[开头横幅](skills/banner.md)、[串推派生](skills/repurpose-thread.md)和[小红书派生](skills/repurpose-xhs.md)。将同名文件放进数据目录的 `skills/`，下一次调用就会读取该版本。
 

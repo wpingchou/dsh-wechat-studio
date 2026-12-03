@@ -4,7 +4,8 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/p
 import { join, resolve, sep } from 'node:path'
 import { callModel, extractJson } from './ai.js'
 import { createArticle, newId, setSchedule, touch } from './article.js'
-import { detectImageFormat, MAX_LOCAL_IMAGE, transferFeishuImages, uploadLocalImage } from './cloudinary.js'
+import { detectImageFormat, MAX_LOCAL_IMAGE, transferFeishuImages, uploadLocalImage } from './image-host.js'
+import { imageHostConfig, imageHostReady } from './image-hosts/index.js'
 import { feishuImageUrls, markdownImageDestinations, replaceFeishuImages } from './markdown-images.js'
 import { atOn, parseDay, scheduleTime as parseScheduleTime } from './schedule-time.js'
 
@@ -381,8 +382,11 @@ function normalizeImageMeta(image) {
   if (typeof image.name === 'string' && image.name.trim()) {
     normalized.name = image.name.trim().slice(0, 120)
   }
-  if (typeof image.cloudinaryUrl === 'string' && image.cloudinaryUrl.trim()) {
-    normalized.cloudinaryUrl = image.cloudinaryUrl.trim()
+  if (typeof image.hostedUrl === 'string' && image.hostedUrl.trim()) {
+    normalized.hostedUrl = image.hostedUrl.trim()
+  } else if (typeof image.cloudinaryUrl === 'string' && image.cloudinaryUrl.trim()) {
+    // 旧数据：只有 cloudinaryUrl，按图床地址读进来
+    normalized.hostedUrl = image.cloudinaryUrl.trim()
   }
   return normalized
 }
@@ -504,8 +508,12 @@ export function updateNote(state, id, patch = {}) {
   if (patch.included !== undefined) {
     note.included = Boolean(patch.included)
   }
-  if (patch.cloudinaryUrl !== undefined && note.image) {
-    note.image.cloudinaryUrl = patch.cloudinaryUrl ? String(patch.cloudinaryUrl) : undefined
+  if (patch.hostedUrl !== undefined && note.image) {
+    note.image.hostedUrl = patch.hostedUrl ? String(patch.hostedUrl) : undefined
+    note.image.cloudinaryUrl = note.image.hostedUrl
+  } else if (patch.cloudinaryUrl !== undefined && note.image) {
+    note.image.hostedUrl = patch.cloudinaryUrl ? String(patch.cloudinaryUrl) : undefined
+    note.image.cloudinaryUrl = note.image.hostedUrl
   }
 
   note.updatedAt = now
@@ -1377,8 +1385,8 @@ export async function promoteBag({
 
 /**
  * 共享图片转存器（供 Host 与 CLI 共用）：
- * 将已升格文章中的飞书图片链接与本地 prep-assets 引用上传至 Cloudinary，
- * 复用并回写 prep note 的 cloudinaryUrl 缓存；未配置图床或上传失败时保留原路径并返回明确 warnings。
+ * 将已升格文章中的飞书图片链接与本地 prep-assets 引用上传至当前配置的图床，
+ * 复用并回写 prep note 的 hostedUrl 缓存；未配置图床或上传失败时保留原路径并返回明确 warnings。
  * @param {object} params
  * @returns {Promise<{ uploaded: number, failed: number, warnings: string[] }>}
  */
@@ -1418,21 +1426,21 @@ export async function transferPromotedArticleImages({
     return { uploaded: 0, failed: 0, warnings: [] }
   }
 
-  const cloudinary = settings?.cloudinary
-  const hasCloudinary = Boolean(cloudinary?.cloudName && cloudinary?.apiKey && cloudinary?.apiSecret)
+  const imageHost = imageHostConfig(settings)
+  const hasImageHost = imageHostReady(imageHost)
   const warnings = []
 
-  if (!hasCloudinary) {
+  if (!hasImageHost) {
     if (assetExtById.size > 0) {
-      warnings.push(`未配置 Cloudinary，保留了 ${assetExtById.size} 张本地备稿图片路径，发布前请配置图床或手动替换。`)
+      warnings.push(`未配置图床，保留了 ${assetExtById.size} 张本地备稿图片路径，发布前请配置图床或手动替换。`)
     }
     if (uniqueFeishu.length > 0) {
-      warnings.push(`未配置 Cloudinary，保留了 ${uniqueFeishu.length} 张飞书图片链接，配置图床后可重试转存。`)
+      warnings.push(`未配置图床，保留了 ${uniqueFeishu.length} 张飞书图片链接，配置图床后可重试转存。`)
       await store.update(state => {
         const current = state.articles.find(a => a.id === articleId)
         if (!current) return
         const remaining = feishuImageUrls(current.blocks).length
-        current.imageImport = remaining ? { error: '请先在设置中配置 Cloudinary，再重试图片转存。', remaining } : null
+        current.imageImport = remaining ? { error: '请先在设置中配置图床，再重试图片转存。', remaining } : null
       })
     }
     return { uploaded: 0, failed: 0, warnings }
@@ -1446,7 +1454,7 @@ export async function transferPromotedArticleImages({
   if (uniqueFeishu.length > 0) {
     let feishuHandled = 0
     try {
-      feishuError = await transferFeishuImages(uniqueFeishu, cloudinary, (url, result) => {
+      feishuError = await transferFeishuImages(uniqueFeishu, imageHost, (url, result) => {
         feishuHandled += 1
         if (result) {
           feishuReplacements.set(url, result)
@@ -1475,8 +1483,9 @@ export async function transferPromotedArticleImages({
       if (note.image.ext && Object.hasOwn(EXT_MIME, note.image.ext)) {
         noteExtByAssetId.set(id, note.image.ext)
       }
-      if (typeof note.image.cloudinaryUrl === 'string' && note.image.cloudinaryUrl.trim()) {
-        cachedUrlByAssetId.set(id, note.image.cloudinaryUrl.trim())
+      const cachedUrl = note.image.hostedUrl || note.image.cloudinaryUrl
+      if (typeof cachedUrl === 'string' && cachedUrl.trim()) {
+        cachedUrlByAssetId.set(id, cachedUrl.trim())
       }
     }
 
@@ -1494,7 +1503,7 @@ export async function transferPromotedArticleImages({
       }
       try {
         const { buffer } = await readPrepAsset(store.root, assetId, ext)
-        const publicUrl = await uploadLocalImage(buffer, cloudinary, fetchImpl)
+        const publicUrl = await uploadLocalImage(buffer, imageHost, fetchImpl)
         uploaded += 1
         prepUrlByAssetId.set(assetId, publicUrl)
         newlyUploadedByAssetId.set(assetId, publicUrl)
@@ -1561,7 +1570,8 @@ export async function transferPromotedArticleImages({
       for (const note of state.notes) {
         const assetId = note?.image?.assetId ? String(note.image.assetId).toLowerCase() : null
         if (assetId && newlyUploadedByAssetId.has(assetId)) {
-          note.image.cloudinaryUrl = newlyUploadedByAssetId.get(assetId)
+          note.image.hostedUrl = newlyUploadedByAssetId.get(assetId)
+          note.image.cloudinaryUrl = note.image.hostedUrl
           note.updatedAt = nowIso
         }
       }

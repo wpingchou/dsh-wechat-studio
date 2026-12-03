@@ -20,6 +20,7 @@ import { exportXhsDeckToDir } from './xhs-cli-export.js'
 import { XHS_STYLE_PRESETS } from '../client/xhs-card-html.js'
 import { XHS_DECOR_PRESETS, XHS_DECOR_SCOPES } from '../client/xhs-card-decor.js'
 import { buildInsights, importData, INSIGHTS_EMPTY } from './insights.js'
+import { IMAGE_HOST_PROVIDER_IDS } from './image-hosts/index.js'
 import { checkBanner, detectionText, renderLayout, renderSvgCard, renderWechatHtml, resolveLayoutPreferences, STYLES, SVG_CARD_KINDS, THEMES } from './layout.js'
 import { MAX_WECHAT_TITLE, runPreflight } from './preflight.js'
 import {
@@ -197,6 +198,14 @@ const SUB_HELP = {
   --openai-base-url <https://...|"">   OpenAI 自定义 API 地址（选填，传空字符串恢复官方地址）
   --mp-name / --mp-app-id / --mp-app-secret <val>
                                        保存公众号名称、AppID、AppSecret
+  --image-host-provider <${IMAGE_HOST_PROVIDER_IDS.join('|')}>
+                                       选择图床（默认 cloudinary）
+  --image-host-access-key-id / --image-host-access-key-secret <val>
+                                       图床的 AK/SK（OSS 用 AccessKey、COS 用 SecretId、七牛用 AccessKey）
+  --image-host-bucket / --image-host-region / --image-host-domain / --image-host-endpoint / --image-host-prefix <val>
+                                       图床的存储空间、地域、访问域名、Endpoint、路径前缀
+  --cloud-name / --cloudinary-key / --cloudinary-secret <val>
+                                       Cloudinary 的 Cloud Name、API Key、API Secret
   --preflight-words <词1,词2>          发布体检自定义提醒词（逗号分隔，传空字符串清空）
   --from-json <file|->                 从 JSON 文件或 stdin 批量读取配置补丁（适合传密钥）`,
 
@@ -878,9 +887,30 @@ async function handleStyle(argv, io, secrets) {
 }
 
 function collectPatchSecrets(patch, secrets) {
-  for (const v of [patch.zhuqueKey, patch.arkKey, patch.bailianKey, patch.minimaxKey, patch.geminiKey, patch.openaiKey, patch.cloudinary?.apiSecret, patch.mp?.appSecret]) {
+  const values = [
+    patch.zhuqueKey, patch.arkKey, patch.bailianKey, patch.minimaxKey, patch.geminiKey, patch.openaiKey,
+    patch.cloudinary?.apiSecret, patch.mp?.appSecret,
+    patch.imageHost?.apiSecret, patch.imageHost?.accessKeySecret,
+  ]
+  for (const v of values) {
     if (typeof v === 'string' && v.trim()) secrets.push(v.trim())
   }
+}
+
+/** 图床摘要：各家字段不一样，只列出填了的那些。 */
+function imageHostSummary(host) {
+  if (!host) return '未配置'
+  const bits = [host.provider || 'cloudinary']
+  if (host.provider === 'cloudinary') {
+    bits.push(`Cloud Name ${host.cloudName || '未填写'}`)
+  } else {
+    if (host.bucket) bits.push(`Bucket ${host.bucket}`)
+    if (host.region) bits.push(`地域 ${host.region}`)
+    if (host.domain) bits.push(`域名 ${host.domain}`)
+  }
+  const secretSet = host.apiSecretSet || host.accessKeySecretSet
+  bits.push(`密钥 ${secretSet ? '已配置' : '未配置'}`)
+  return bits.join(' · ')
 }
 
 function formatSettingsSummary(pub) {
@@ -894,6 +924,7 @@ function formatSettingsSummary(pub) {
     `体检自定义词：${pub.preflightWords?.length ? `${pub.preflightWords.length} 个（${pub.preflightWords.slice(0, 5).join('、')}）` : '未配置'}`,
     `生图密钥：火山方舟 ${pub.arkKeySet ? '已配置' : '未配置'} / 百炼 ${pub.bailianKeySet ? '已配置' : '未配置'} / MiniMax ${pub.minimaxKeySet ? '已配置' : '未配置'} / Gemini ${pub.geminiKeySet ? '已配置' : '未配置'} / OpenAI ${pub.openaiKeySet ? '已配置' : '未配置'}`,
     `公众号草稿箱：${pub.mp.appId ? `${pub.mp.name ? `${pub.mp.name} · ` : ''}${pub.mp.appId}（AppSecret ${pub.mp.appSecretSet ? '已配置' : '未配置'}）` : '未配置'}`,
+    `图片图床：${imageHostSummary(pub.imageHost)}`,
   ].join('\n')
 }
 
@@ -936,6 +967,17 @@ async function handleSettings(argv, io, secrets) {
       'mp-name': { type: 'string' },
       'mp-app-id': { type: 'string' },
       'mp-app-secret': { type: 'string' },
+      'image-host-provider': { type: 'string' },
+      'image-host-access-key-id': { type: 'string' },
+      'image-host-access-key-secret': { type: 'string' },
+      'image-host-bucket': { type: 'string' },
+      'image-host-region': { type: 'string' },
+      'image-host-domain': { type: 'string' },
+      'image-host-endpoint': { type: 'string' },
+      'image-host-prefix': { type: 'string' },
+      'cloud-name': { type: 'string' },
+      'cloudinary-key': { type: 'string' },
+      'cloudinary-secret': { type: 'string' },
       'preflight-words': { type: 'string' },
       'from-json': { type: 'string' },
     })
@@ -988,6 +1030,24 @@ async function handleSettings(argv, io, secrets) {
       if (values['mp-name'] !== undefined) patch.mp.name = values['mp-name']
       if (values['mp-app-id'] !== undefined) patch.mp.appId = values['mp-app-id']
       if (values['mp-app-secret'] !== undefined) patch.mp.appSecret = values['mp-app-secret']
+    }
+    if (values['image-host-provider'] !== undefined || values['image-host-access-key-id'] !== undefined
+      || values['image-host-access-key-secret'] !== undefined || values['image-host-bucket'] !== undefined
+      || values['image-host-region'] !== undefined || values['image-host-domain'] !== undefined
+      || values['image-host-endpoint'] !== undefined || values['image-host-prefix'] !== undefined
+      || values['cloud-name'] !== undefined || values['cloudinary-key'] !== undefined || values['cloudinary-secret'] !== undefined) {
+      patch.imageHost = { ...(patch.imageHost ?? {}) }
+      if (values['image-host-provider'] !== undefined) patch.imageHost.provider = values['image-host-provider']
+      if (values['image-host-access-key-id'] !== undefined) patch.imageHost.accessKeyId = values['image-host-access-key-id']
+      if (values['image-host-access-key-secret'] !== undefined) patch.imageHost.accessKeySecret = values['image-host-access-key-secret']
+      if (values['image-host-bucket'] !== undefined) patch.imageHost.bucket = values['image-host-bucket']
+      if (values['image-host-region'] !== undefined) patch.imageHost.region = values['image-host-region']
+      if (values['image-host-domain'] !== undefined) patch.imageHost.domain = values['image-host-domain']
+      if (values['image-host-endpoint'] !== undefined) patch.imageHost.endpoint = values['image-host-endpoint']
+      if (values['image-host-prefix'] !== undefined) patch.imageHost.prefix = values['image-host-prefix']
+      if (values['cloud-name'] !== undefined) patch.imageHost.cloudName = values['cloud-name']
+      if (values['cloudinary-key'] !== undefined) patch.imageHost.apiKey = values['cloudinary-key']
+      if (values['cloudinary-secret'] !== undefined) patch.imageHost.apiSecret = values['cloudinary-secret']
     }
     collectPatchSecrets(patch, secrets)
     if (!Object.keys(patch).length) {
@@ -2148,6 +2208,8 @@ async function handlePrep(argv, io, secrets) {
 
       const settings = await readSettings(dataDir)
       if (settings.cloudinary?.apiSecret) secrets.push(settings.cloudinary.apiSecret)
+      if (settings.imageHost?.apiSecret) secrets.push(settings.imageHost.apiSecret)
+      if (settings.imageHost?.accessKeySecret) secrets.push(settings.imageHost.accessKeySecret)
       const imageTransfer = await transferPromotedArticleImages({
         store,
         prepStore,
