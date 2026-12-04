@@ -9,7 +9,7 @@ import { normalizeEndMark, renderEndMarkHtml } from '../../src/end-mark.js'
 import { normalizeImageFrame, renderTabImageHtml } from '../../src/image-frame.js'
 
 const theme = (name, main, soft, tint, line, mark) => ({ name, main, soft, tint, line, mark })
-// 15 套配色：main 主色 / soft 浅底 / tint 色块 / line 线条 / mark 荧光笔
+// 16 套配色：main 主色 / soft 浅底 / tint 色块 / line 线条 / mark 荧光笔
 export const THEMES = {
   orange: theme('品牌橙', '#C9643E', '#FCF6F2', '#F7E3D5', '#DAB196', '#FCE7A6'),
   blue: theme('科技蓝', '#2952B6', '#F4F8FD', '#DDE8FB', '#A6BBE2', '#F9E8A7'),
@@ -26,6 +26,7 @@ export const THEMES = {
   matcha: theme('橄榄绿', '#596B3A', '#F7F8F4', '#E6E9DB', '#B9BEA3', '#FDE4BB'),
   cocoa: theme('可可棕', '#603F2C', '#F9F7F5', '#EEE5DF', '#C8B7A9', '#F8E3B0'),
   dusty: theme('豆沙粉', '#9D5C61', '#FBF6F6', '#F5E2E2', '#D5B0AF', '#F9E6BF'),
+  electric: theme('评测蓝', '#4A6CF7', '#F5F8FF', '#E4EBFF', '#C3D2FB', '#DCE6FF'),
 }
 // 10 套风格：不只换颜色，标题、强调、引用、列表、分隔线、图片的结构都不同。r 是卡片圆角
 export const STYLES = {
@@ -39,11 +40,14 @@ export const STYLES = {
   zen: { name: '雅致', r: 2, desc: '印章编号、宋体标题居中、双线金句' },
   bento: { name: '卡片', r: 20, desc: '大圆角色块、胶囊编号、轻盈扁平' },
   dark: { name: '暗夜', r: 14, desc: '深色底、亮色强调，科技感' },
+  review: { name: '评测', r: 6, desc: '中文数字章节加品牌蓝竖条、蓝底表头、深色代码块，适合技术评测长文' },
 }
 const NEW_ST = ['note', 'zen', 'bento', 'dark']
 // 正文先用占位色渲染一次，换配色时由页面里的脚本替换，不用每种配色各渲染一遍
 const TOK = { main: '#0A0B01', soft: '#0A0B02', tint: '#0A0B03', line: '#0A0B04', mark: '#0A0B05' }
 const INK = '#111827', BODY = '#3F3F46', GRAY = '#6B7280', MUTE = '#94A3B8', BORDER = '#E5E7EB'
+// 评测版式（review）的深墨色、正文色、表格辅助色，取自「极限编程驿站」实测样式
+const RV_INK = '#1A1A2E', RV_BODY = '#333333', RV_TD = '#475569'
 const PROMPT_INK = '#52607A'
 const MONO = "Menlo,Consolas,'SF Mono',monospace"
 const SERIF = "Georgia,'Songti SC','STSong','Source Han Serif SC','Noto Serif SC',serif"
@@ -62,6 +66,7 @@ function warn(x) {
 function strongCss(T) {
   const st = T.st
   if (NEW_ST.includes(st)) return xStrong(T)
+  if (st === 'review') return `font-weight:700;color:${RV_INK};`
   if (st === 'neo') return `font-weight:800;color:${INK};background:linear-gradient(100deg,${T.mark},${T.tint});padding:2px 6px;border-radius:4px;`
   if (st === 'mag') return `font-weight:700;color:${T.main};`
   if (st === 'min') return 'font-weight:700;color:#000000;'
@@ -72,9 +77,13 @@ function strongCss(T) {
 
 function inline(s, T, notes) {
   const keep = []
+  const st = T.st
+  const codeCss = st === 'review'
+    ? `font-family:${MONO};font-size:0.9em;background:#EDF2F7;color:#333333;padding:2px 6px;border-radius:2px;`
+    : `font-family:${MONO};font-size:0.9em;background:${T.soft};color:${T.main};padding:2px 5px;border-radius:4px;`
   const stash = h => { keep.push(h); return `\x00${keep.length - 1}\x00` }
   // 行内代码、图片、链接先收起来，里面的 * _ = 不会被当成标记
-  s = re('`([^`]+)`').sub(m => stash(`<code style="font-family:${MONO};font-size:0.9em;background:${T.soft};color:${T.main};padding:2px 5px;border-radius:4px;">${esc(m[1])}</code>`), s)
+  s = re('`([^`]+)`').sub(m => stash(`<code style="${codeCss}">${esc(m[1])}</code>`), s)
   s = re(String.raw`!\[${IMAGE_ALT}\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)`).sub(m => stash(`<img src="${m[2]}" style="max-width:100%;vertical-align:middle;"/>`), s)
   const link = m => {
     const text = esc(m[1]), url = m[2]
@@ -103,6 +112,7 @@ function inline(s, T, notes) {
 function pCss(T) {
   const st = T.st
   if (NEW_ST.includes(st)) return xPCss(st)
+  if (st === 'review') return `margin:0 0 22px;font-size:15px;line-height:1.9;letter-spacing:0.4px;color:${RV_BODY};text-align:justify;`
   if (st === 'mag') return 'margin:0 0 24px;font-size:16px;line-height:2;letter-spacing:1px;color:#333333;text-align:justify;'
   if (st === 'min') return 'margin:0 0 20px;font-size:15px;line-height:1.85;letter-spacing:0.3px;color:#2B2B2B;text-align:left;'
   if (st === 'geek') return `margin:0 0 20px;font-size:15px;line-height:1.9;letter-spacing:0.4px;color:${BODY};text-align:justify;`
@@ -114,6 +124,13 @@ function h2Part(n, title, sub, T) {
   const st = T.st, M = T.main
   if (st === 'neo') return neoH2(n, title, sub, T)
   if (NEW_ST.includes(st)) return xH2(n, title, sub, T)
+  if (st === 'review') {
+    const num = n <= 10 ? ix(CN_NUM, n - 1) : String(n)
+    return `<section style="margin:44px 0 14px;padding-left:10px;border-left:3px solid ${M};">`
+      + `<p style="margin:0;font-size:19px;font-weight:700;color:${RV_INK};line-height:1.5;">${num}、${title}</p>`
+      + (sub ? `<p style="margin:5px 0 0;font-size:11px;letter-spacing:2px;color:${MUTE};line-height:1.4;">${esc(sub.toUpperCase())}</p>` : '')
+      + '</section>'
+  }
   const subp = (col, extra = '') => (sub ? `<p style="margin:6px 0 0;font-size:11px;letter-spacing:2px;color:${col};line-height:1.4;${extra}">${esc(sub.toUpperCase())}</p>` : '')
   if (st === 'mag') {
     return `<section style="margin:54px 0 30px;text-align:center;">`
@@ -156,12 +173,18 @@ function h3(title, T) {
   const m = re(String.raw`^(第[一二三四五六七八九十\d]+步|Step\s*\d+)\s*[：:、.，,]?\s*(.*)$`).match(title)
   if (st === 'neo') return neoH3(m, title, T)
   if (NEW_ST.includes(st)) return xH3(m, title, T)
+  if (m && st === 'review') {
+    return `<section style="margin:20px 0 8px;">`
+      + `<span style="display:inline-block;background:${M};color:#FFFFFF;font-size:12px;font-weight:700;padding:1px 7px;border-radius:3px;margin-right:7px;vertical-align:1px;line-height:1.6;">${m[1]}</span>`
+      + `<span style="font-size:16px;font-weight:700;color:${RV_INK};line-height:1.6;">${m[2]}</span></section>`
+  }
   if (m) {
-    const chip = { mag: `border:1px solid ${M};color:${M};`, geek: `background:${T.soft};color:${M};font-family:${MONO};border-radius:5px;`, bold: `background:${M};color:#FFFFFF;` }[st] ?? `background:${INK};color:#FFFFFF;`
+    const chip = { mag: `border:1px solid ${M};color:${M};`, geek: `background:${T.soft};color:${M};font-family:${MONO};border-radius:5px;`, bold: `background:${M};color:#FFFFFF;`, review: `background:${M};color:#FFFFFF;border-radius:6px;` }[st] ?? `background:${INK};color:#FFFFFF;`
     return `<section style="margin:30px 0 14px;display:flex;align-items:center;">`
       + `<span style="flex-shrink:0;display:inline-block;font-size:13px;font-weight:700;padding:4px 14px;border-radius:20px;margin-right:12px;${chip}">${m[1]}</span>`
       + `<span style="font-size:18px;font-weight:800;color:${INK};line-height:1.5;">${m[2]}</span></section>`
   }
+  if (st === 'review') return `<section style="margin:30px 0 12px;"><span style="display:inline-block;width:3px;height:14px;background:${M};border-radius:1px;vertical-align:-1px;margin-right:8px;"></span><span style="font-size:16px;font-weight:700;color:${RV_INK};">${title}</span></section>`
   if (st === 'mag') return `<section style="margin:34px 0 14px;"><span style="font-size:18px;font-weight:700;color:${INK};font-family:${SERIF};padding-bottom:4px;border-bottom:1px solid ${M};">${title}</span></section>`
   if (st === 'min') return `<section style="margin:30px 0 12px;"><span style="font-size:17px;font-weight:800;color:#000000;">${title}</span></section>`
   if (st === 'geek') return `<section style="margin:30px 0 14px;"><span style="font-size:16px;font-weight:700;color:${M};font-family:${MONO};margin-right:8px;">##</span><span style="font-size:18px;font-weight:800;color:${INK};">${title}</span></section>`
@@ -172,8 +195,12 @@ function h3(title, T) {
 
 const h4 = (title, T) => `<p style="margin:24px 0 10px;font-size:16px;font-weight:800;color:${T.st === 'dark' ? '#FFFFFF' : INK};line-height:1.6;">${title}</p>`
 
-/** 黑底 terminal：所有风格保持一致 */
-function terminal(lines) {
+/** 黑底 terminal：默认风格保持一致；评测版式换成接近代码编辑器的深蓝灰底，不带窗口按钮 */
+function terminal(lines, T) {
+  if (T && T.st === 'review') {
+    const rows = lines.map(l => `<p style="margin:0;white-space:pre;font-size:13px;line-height:1.8;color:#A6E3A1;font-family:${MONO};">${esc(l) || ' '}</p>`).join('')
+    return `<section style="margin:16px 0 20px;background:#1E1E2E;padding:16px 18px;overflow-x:auto;">${rows}</section>`
+  }
   const rows = lines.map(l => `<p style="margin:0;white-space:pre;font-size:14px;line-height:1.9;color:#E5E7EB;font-family:${MONO};">${esc(l) || ' '}</p>`).join('')
   return `<section style="margin:24px 0;background:#0B0B0C;border-radius:10px;padding:14px 18px 16px;">`
     + `<section style="margin-bottom:10px;line-height:0;">` + ['#FF5F57', '#FEBC2E', '#28C840'].map(c => `<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${c};margin-right:7px;"></span>`).join('') + '</section>'
@@ -217,6 +244,10 @@ function quote(textHtml, T) {
   const st = T.st, M = T.main
   if (st === 'neo') return neoQuote(textHtml, T)
   if (NEW_ST.includes(st)) return xQuote(textHtml, T)
+  if (st === 'review') {
+    return `<section style="margin:24px 0;padding:18px 20px;background:#F8FAFC;border-left:3px solid ${M};">`
+      + `<section style="font-size:15px;line-height:1.9;color:#4A5568;text-align:justify;">${textHtml}</section></section>`
+  }
   if (st === 'mag') {
     return `<section style="margin:32px 0;padding:22px 14px 16px;border-top:1px solid ${T.line};border-bottom:1px solid ${T.line};text-align:center;">`
       + quoteSvg(M, 1, 30, '0 auto 8px')
@@ -242,6 +273,11 @@ function golden(textHtml, T) {
   const st = T.st, M = T.main
   if (st === 'neo') return neoGolden(textHtml, T)
   if (NEW_ST.includes(st)) return xGolden(textHtml, T)
+  if (st === 'review') {
+    const hl = textHtml.replace(/(<strong[^>]*color:)#1A1A2E/g, '$1#F9E2AF')
+    return `<section style="margin:32px 0 20px;padding:26px 20px;background:${RV_INK};text-align:center;">`
+      + `<p style="margin:0;font-size:16px;line-height:1.8;color:#E2E8F0;">${hl}</p></section>`
+  }
   if (st === 'mag') {
     return `<section style="margin:40px 0;text-align:center;">` + quoteSvg(M, 1, 36, '0 auto')
       + `<p style="margin:10px 12px 0;font-size:21px;line-height:1.8;font-weight:700;color:${INK};font-family:${SERIF};letter-spacing:1px;">${textHtml}</p></section>`
@@ -273,6 +309,22 @@ function callout(kind, textHtml, T) {
   const wn = kind === 'WARN', col = wn ? '#D97706' : T.main
   const body = `<section style="font-size:15px;line-height:1.85;color:${BODY};">${textHtml}</section>`
   if (NEW_ST.includes(st)) return xCallout(kind, textHtml, T)
+  if (st === 'review' && kind === 'CARD') {
+    const body = textHtml.replace(/(<strong[^>]*color:)#1A1A2E/g, '$1#FFFFFF')
+    return `<section style="margin:28px 0 14px;background:${T.main};padding:14px 18px;text-align:center;">`
+      + `<section style="font-size:15px;font-weight:600;line-height:1.8;color:#FFFFFF;">${body}</section></section>`
+  }
+  if (st === 'review') {
+    const [bg, line, ink, txt] = wn
+      ? ['#FEF3C7', '#FCD34D', '#92400E', '#78350F']
+      : kind === 'TIP'
+        ? ['#F0FDF4', '#BBF7D0', '#166534', '#14532D']
+        : ['#EEF1FF', '#C7D5FA', '#3345A8', '#334155']
+    const head = wn ? 'font-size:14px;font-weight:700;' : 'font-size:15px;font-weight:600;'
+    return `<section style="margin:16px 0 20px;border:1px solid ${line};background:${bg};padding:18px 20px;">`
+      + `<p style="margin:0 0 8px;${head}color:${ink};line-height:1.5;">${lab}</p>`
+      + `<section style="font-size:14px;line-height:1.8;color:${txt};">${textHtml}</section></section>`
+  }
   if (st === 'neo') {
     return `<section style="margin:28px 0;border:1px solid ${wn ? '#F3DDB4' : T.tint};border-radius:16px;background:${wn ? '#FFFCF5' : '#FFFFFF'};padding:18px 20px 16px;box-shadow:0 10px 30px rgba(17,24,39,0.06);">`
       + `<p style="margin:0 0 10px;line-height:1;"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${col};vertical-align:middle;margin-right:8px;"></span>`
@@ -296,6 +348,28 @@ function callout(kind, textHtml, T) {
 }
 
 const isPlainAlt = alt => ['image', 'img', '图片'].includes(alt.toLowerCase())
+
+/** 评测版式：文内深色开篇卡，承接公众号标题。 */
+function reviewOpener(tag, title, sub, cap, T) {
+  const brand = tag
+    ? `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#A0C4FF;">${tag}</p>`
+    : ''
+  const kicker = sub
+    ? `<p style="margin:0 0 8px;font-size:22px;font-weight:700;line-height:1.5;letter-spacing:0.3px;color:#F9E2AF;">${sub}</p>`
+    : ''
+  const deck = cap
+    ? `<p style="margin:10px 0 0;font-size:15px;line-height:1.6;color:#C4D8F0;">${cap}</p>`
+    : ''
+  return `<section style="margin:0 0 26px;background:${RV_INK};padding:44px 28px 36px;">`
+    + `${brand}<p style="margin:0 0 4px;font-size:24px;font-weight:700;line-height:1.5;letter-spacing:0.3px;color:#FFFFFF;">${title}</p>`
+    + `${kicker}${deck}</section>`
+}
+
+/** 评测版式：浅蓝首段卡，开篇交代结论。 */
+function reviewLead(textHtml, T) {
+  return `<section style="margin:20px 0 16px;background:#EEF1FF;padding:18px 20px;">`
+    + `<p style="margin:0;font-size:15px;line-height:1.9;color:#4A5568;text-align:justify;">${textHtml}</p></section>`
+}
 
 function image(src, alt, T, imageFrame = 'default') {
   if (imageFrame === 'tab') {
@@ -387,6 +461,12 @@ function table(rows, T, notes) {
     return `<section style="margin:26px 0;border:1px solid #2A313C;border-radius:14px;overflow:hidden;background:#151A21;"><section style="overflow-x:auto;">`
       + `<table style="width:100%;border-collapse:collapse;font-size:14px;line-height:1.7;"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></section></section>`
   }
+  if (st === 'review') {
+    const th = head.map((c, j) => `<th style="padding:10px 12px;font-weight:600;text-align:${j === 0 ? 'left' : 'center'};font-size:13px;background:${T.main};color:#FFFFFF;">${inline(c, T, notes)}</th>`).join('')
+    const tb = body.map((r, ri) => '<tr>' + r.map((c, j) => `<td style="padding:8px 12px;color:${j === 0 ? '#333333' : '#333333'};font-weight:${j === 0 ? 600 : 400};font-size:13px;line-height:1.7;text-align:${j === 0 ? 'left' : 'center'};${ri === body.length - 1 ? 'border-bottom:none;' : 'border-bottom:1px solid #E2E8F0;'}">${inline(c, T, notes)}</td>`).join('') + '</tr>').join('')
+    return `<section style="margin:16px 0 20px;border:1px solid #E2E8F0;background:#F8FAFC;overflow:hidden;"><section style="overflow-x:auto;">`
+      + `<table style="width:100%;border-collapse:collapse;font-size:13px;line-height:1.7;"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></section></section>`
+  }
   let hs, cs
   if (['mag', 'min'].includes(st)) [hs, cs] = [`border-bottom:2px solid ${INK};color:${INK};`, `border-bottom:1px solid ${BORDER};`]
   else if (st === 'geek') [hs, cs] = [`background:#0B0B0C;color:#FFFFFF;border:1px solid #0B0B0C;font-family:${MONO};`, `border:1px solid ${BORDER};`]
@@ -400,6 +480,7 @@ function table(rows, T, notes) {
 function hr(T) {
   const st = T.st, M = T.main, box = '<section style="margin:40px 0;text-align:center;line-height:1;">'
   if (NEW_ST.includes(st)) return xHr(T)
+  if (st === 'review') return '<section style="margin:32px 0 0;border-top:1px solid #E2E8F0;line-height:0;font-size:0;">&nbsp;</section>'
   if (st === 'mag') {
     const ln = `<span style="display:inline-block;width:44px;height:1px;background:${T.line};vertical-align:middle;"></span>`
     return box + ln + `<span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:${M};margin:0 10px;vertical-align:middle;"></span>` + ln + '</section>'
@@ -1186,7 +1267,7 @@ function svgCardHtml(lang, title, body, T) {
     return SVG_KINDS[lang](title, body, T)
   } catch (e) {
     warn(`${lang}「${title}」的内容格式不对（${e?.name ?? 'Exception'}），没画成动画卡，先按普通代码框显示。对照写法表检查每行的 | 分隔`)
-    return terminal(body)
+    return terminal(body, T)
   }
 }
 // ---------------- 飞书导出清理 + 自查 ----------------
@@ -1261,6 +1342,7 @@ const bump = (stat, k) => { stat[k] = get(stat, k, 0) + 1 }
 function render(md, T, meta, stat = null) {
   const lines = md.split('\n'), out = [], notes = []
   let i = 0, h2n = 0
+  let leadNext = false
   stat = stat ?? {}
   const pill = get(meta, 'h2', 'part') === 'pill' && T.st === 'std'
   const autocap = !['off', 'false', 'no'].includes(get(meta, 'caption', 'auto').toLowerCase())
@@ -1271,6 +1353,10 @@ function render(md, T, meta, stat = null) {
     if (!para.length) return
     const text = joinLines(para), n = para.length
     para.length = 0
+    if (leadNext) {
+      leadNext = false
+      if (T.st === 'review') { bump(stat, '首段卡'); emit(reviewLead(inline(text, T, notes), T)); return }
+    }
     if (text.startsWith('^')) { // 手动图注：^ 开头
       bump(stat, '图注'); emit(caption(inline(strip(text.slice(1)), T, notes), T)); return
     }
@@ -1303,7 +1389,7 @@ function render(md, T, meta, stat = null) {
         const first = body.find(b => strip(b))
         const src = first === undefined ? '' : strip(first)
         bump(stat, '滑动卡'); emit(dashedBox(arg || '滑动查看长图', 'image', `<img src="${src}" style="display:block;width:100%;"/>`, T, 420), true)
-      } else emit(terminal(body))
+      } else emit(terminal(body, T))
       continue
     }
     const mh = re(String.raw`^(#{1,6})\s+(.+?)\s*#*$`).match(s)
@@ -1311,7 +1397,20 @@ function render(md, T, meta, stat = null) {
       flush()
       const lv = mh[1].length
       let t = strip(mh[2])
-      if (lv === 1) { if (!Object.hasOwn(meta, 'title')) meta.title = t }
+      if (lv === 1) {
+        let sub = '', cap = ''
+        if (t.includes('|')) {
+          const parts = t.split('|').map(x => strip(x))
+          if (parts.length >= 3) { t = parts[0]; sub = parts[1]; cap = parts.slice(2).join(' | ') }
+          else { [t, sub] = [parts[0], parts[1] ?? ''] }
+        }
+        if (!Object.hasOwn(meta, 'title')) meta.title = t
+        if (T.st === 'review') {
+          const tag = strip(String(get(meta, 'author', '') || ''))
+          emit(reviewOpener(tag ? inline(tag, T, notes) : '', inline(t, T, notes), sub ? inline(sub, T, notes) : '', cap ? inline(cap, T, notes) : '', T))
+          leadNext = true
+        }
+      }
       else if (lv === 2) {
         h2n++
         let sub = ''

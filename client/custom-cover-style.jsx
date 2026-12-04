@@ -24,6 +24,7 @@ import {
   getState,
   loadCoverStyles,
   loadCustomCoverStyle,
+  loadSettings,
   openCustomCoverStyleWizard,
   saveCustomCoverStyle,
   startCustomCoverStyleTest,
@@ -215,7 +216,22 @@ export function CustomCoverStyleWizard() {
 
   React.useEffect(() => {
     void loadCoverStyles()
+    // 生图模型下拉依赖 settings.coverProviders：打开弹窗时若设置还没加载过就补一次，
+    // 否则「试生成样图」这一步会看不到服务商/模型选择（插图风格弹窗一直有，容易被当成封面缺功能）。
+    void loadSettings()
   }, [])
+
+  // 设置回来后把默认服务商对齐到全局选择；这轮里已经手动选过就保留用户的选择。
+  React.useEffect(() => {
+    const list = Array.isArray(settings?.coverProviders) ? settings.coverProviders : []
+    if (!list.length) return
+    const preferred = settings?.coverProvider
+    setGeneration(prev => {
+      if (list.some(item => item.id === prev.provider)) return prev
+      const fallback = list.some(item => item.id === preferred) ? preferred : list[0].id
+      return { provider: fallback, model: '' }
+    })
+  }, [settings])
 
   // 编辑模式且无挂起草稿会话时从服务端加载完整风格详情
   React.useEffect(() => {

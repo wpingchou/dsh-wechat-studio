@@ -2,7 +2,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
-import { callModel, extractJson, modelVisionSupport, visionCapableModels, visionUnsupportedMessage } from './ai.js'
+import { extractJson, modelVisionSupport, visionCapableModels, visionUnsupportedMessage } from './ai.js'
+import { callValidatedJson, modelBoolean, modelTextValue, STRICT_JSON_OUTPUT_TAIL } from './structured-json-call.js'
 import { generateCoverImage } from './cover.js'
 import { COVER_RESOLUTIONS } from './cover-options.js'
 import { resolveCoverGenerationChoice } from './cover-generation-choice.js'
@@ -825,6 +826,8 @@ function buildAnalyzeSystemPrompt(blocklistTerms, isRefine, imageCount = 0) {
     '4. 当 usePortrait 为 true 时，template 必须在人物描述处使用 [[SUBJECT]] 与 [[OUTFIT]]（英文模板）或 [[人物]] 与 [[服装]]（中文模板），由宿主按用户设置填入博主本人与服装，绝不能写死固定性别、长相或服装。',
     '5. 当 usePortrait 为 false 时，template 中不得包含 [[SUBJECT]]、[[OUTFIT]]、[[人物]]、[[服装]]、[[玩偶]] 或真人肖像参考图描述。',
     `6. template 中严禁出现以下封面禁用词（含否定写法）：${blocklistTerms.join(', ')}`,
+    '7. 篇幅上限：template 总长控制在 1200～2200 字，guidance 控制在 400 字以内。超出篇幅会被长度上限截断，导致整次拆解作废，宁可精简表达也不要在中途断掉。',
+    STRICT_JSON_OUTPUT_TAIL,
   ].join('\n\n')
 }
 
@@ -883,12 +886,12 @@ export async function parseCustomCoverStyleAnalyzeResult(raw, { requirement = ''
   const blocklist = Array.isArray(terms) ? terms : await loadCoverBlocklist()
   const cleanRequirement = typeof requirement === 'string' ? requirement.trim() : ''
   const candidate = validateCustomStyleInput({
-    name: typeof parsed.name === 'string' ? parsed.name.trim().slice(0, CUSTOM_COVER_STYLE_LIMITS.maxName) : '',
-    description: typeof parsed.description === 'string' ? parsed.description.trim().slice(0, CUSTOM_COVER_STYLE_LIMITS.maxDescription) : '',
-    usePortrait: Boolean(parsed.usePortrait),
+    name: modelTextValue(parsed.name).replace(/\s+/g, ' ').trim().slice(0, CUSTOM_COVER_STYLE_LIMITS.maxName),
+    description: modelTextValue(parsed.description).replace(/\s+/g, ' ').trim().slice(0, CUSTOM_COVER_STYLE_LIMITS.maxDescription),
+    usePortrait: modelBoolean(parsed.usePortrait),
     userRequirement: cleanRequirement,
-    template: parsed.template,
-    guidance: typeof parsed.guidance === 'string' ? parsed.guidance : '',
+    template: modelTextValue(parsed.template),
+    guidance: modelTextValue(parsed.guidance),
   }, blocklist)
   if (candidate.usePortrait && !hasPortraitMarkers(candidate.template)) {
     throw httpError(400, 'usePortrait 为 true 时，template 必须包含 [[SUBJECT]]（或 [[人物]]）人物占位符。')
@@ -961,38 +964,29 @@ export async function analyzeCustomCoverStyle(ctx, { referenceImages = [], requi
       ...multiImageFields,
     })
 
-  let issue = ''
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const raw = await callModel(ctx, {
-      system,
-      user: issue ? `${baseUser}\n\n上次输出未通过质检，请修正后重新只输出 JSON：${issue}` : baseUser,
-      images,
-      strictImages: images.length > 0,
-      task: 'cover-style-analyze',
-      maxTokens: 4000,
-      signal: signal ?? AbortSignal.timeout(90_000),
-    })
-    const parsed = extractJson(raw)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      issue = '未能解析出有效的 JSON 对象。'
-      continue
-    }
-    try {
+  return callValidatedJson(ctx, {
+    system,
+    user: baseUser,
+    images,
+    strictImages: images.length > 0,
+    task: 'cover-style-analyze',
+    label: '风格模板',
+    schemaHint: '{"name":"风格名，不超过 16 字","description":"一句话说明，不超过 80 字","usePortrait":false,"template":"工程级分块模板，含 {{槽位}} 占位符","guidance":"使用建议，不超过 400 字"}',
+    signal,
+    parse: parsed => {
       const candidate = validateCustomStyleInput({
-        name: typeof parsed.name === 'string' ? parsed.name.trim().slice(0, CUSTOM_COVER_STYLE_LIMITS.maxName) : '',
-        description: typeof parsed.description === 'string' ? parsed.description.trim().slice(0, CUSTOM_COVER_STYLE_LIMITS.maxDescription) : '',
-        usePortrait: Boolean(parsed.usePortrait),
+        name: modelTextValue(parsed.name).replace(/\s+/g, ' ').trim().slice(0, CUSTOM_COVER_STYLE_LIMITS.maxName),
+        description: modelTextValue(parsed.description).replace(/\s+/g, ' ').trim().slice(0, CUSTOM_COVER_STYLE_LIMITS.maxDescription),
+        usePortrait: modelBoolean(parsed.usePortrait),
         userRequirement: cleanRequirement,
-        template: parsed.template,
-        guidance: typeof parsed.guidance === 'string' ? parsed.guidance : '',
+        template: modelTextValue(parsed.template),
+        guidance: modelTextValue(parsed.guidance),
       }, terms)
       if (candidate.usePortrait && !hasPortraitMarkers(candidate.template)) {
-        issue = 'usePortrait 为 true 时，template 必须包含 [[SUBJECT]]（或 [[人物]]）人物占位符。'
-        continue
+        throw httpError(400, 'usePortrait 为 true 时，template 必须包含 [[SUBJECT]]（或 [[人物]]）人物占位符。')
       }
       if (!candidate.usePortrait && ANY_PERSONA_MARKER_RE.test(candidate.template)) {
-        issue = 'usePortrait 为 false 时，template 不能包含 [[SUBJECT]] / [[OUTFIT]] / [[人物]] / [[服装]] / [[玩偶]] 占位符。'
-        continue
+        throw httpError(400, 'usePortrait 为 false 时，template 不能包含 [[SUBJECT]] / [[OUTFIT]] / [[人物]] / [[服装]] / [[玩偶]] 占位符。')
       }
       return {
         draft: {
@@ -1004,11 +998,8 @@ export async function analyzeCustomCoverStyle(ctx, { referenceImages = [], requi
           slots: candidate.slots,
         },
       }
-    } catch (err) {
-      issue = err.message || '风格模板格式不合法。'
-    }
-  }
-  throw httpError(502, `模型未生成合格的风格模板：${issue}`)
+    },
+  })
 }
 
 export async function previewCustomCoverStyle(ctx, root, settings, { draft, testTitle, testMarkdown = '', resolution = '1K', styleReferenceImage = null, prebuiltPrompt = '', generation = null, onStage } = {}, fetchImpl = fetch) {

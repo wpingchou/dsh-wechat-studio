@@ -1,7 +1,7 @@
 // 调模型和读 skill。写作、标题、去 AI 味都由 skills/ 里的 Markdown 驱动，
 // 用户可以在 <DSH_HOME>/wechat-studio/skills/ 放同名文件覆盖。
 import { randomUUID } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { extractBalancedJsonSlice, parseDataImageUri, repairLooseJson } from './derive-shared.js'
@@ -16,18 +16,51 @@ export const SVG_CARDS_SKILL_DIR = join(BUNDLED, 'wechat-svg-cards')
 /** 最近一次模型调用的结果。选了模型不等于能用，比如还没配密钥。 */
 export const modelStatus = { ok: null, error: null }
 
+function stripFrontMatter(raw) {
+  return raw.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim()
+}
+
+async function readTextOrNull(path) {
+  try {
+    return await readFile(path, 'utf8')
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.code === 'EISDIR') return null
+    throw err
+  }
+}
+
+/**
+ * 一份 skill 有两种放法：`<name>.md` 单文件，或 `<name>/SKILL.md` 目录（目录里的 references/*.md 按文件名顺序附在正文后）。
+ * @returns {Promise<{ body: string, displayPath: string } | null>}
+ */
+async function readSkillFrom(dir, name) {
+  const flat = await readTextOrNull(join(dir, `${name}.md`))
+  if (flat !== null) return { body: stripFrontMatter(flat), displayPath: `${name}.md` }
+  const main = await readTextOrNull(join(dir, name, 'SKILL.md'))
+  if (main === null) return null
+  const parts = [stripFrontMatter(main)]
+  const refDir = join(dir, name, 'references')
+  let refs = []
+  try {
+    refs = (await readdir(refDir)).filter(file => file.endsWith('.md')).sort()
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err
+  }
+  for (const file of refs) {
+    const text = await readTextOrNull(join(refDir, file))
+    if (text) parts.push(`## 参考 · ${file.replace(/\.md$/, '')}\n\n${text.trim()}`)
+  }
+  return { body: parts.join('\n\n'), displayPath: `${name}/SKILL.md` }
+}
+
 export async function loadSkill(name, overrideDir) {
   if (!SKILL_NAMES.includes(name)) throw new Error(`未知的 skill：${name}`)
   for (const dir of [overrideDir, BUNDLED]) {
     if (!dir) continue
-    try {
-      const raw = await readFile(join(dir, `${name}.md`), 'utf8')
-      return raw.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim()
-    } catch (err) {
-      if (err.code !== 'ENOENT') throw err
-    }
+    const found = await readSkillFrom(dir, name)
+    if (found) return found.body
   }
-  throw new Error(`找不到 skill 文件：${name}.md`)
+  throw new Error(`找不到 skill 文件：${name}.md 或 ${name}/SKILL.md`)
 }
 
 /**
@@ -37,27 +70,29 @@ export async function loadSkill(name, overrideDir) {
  */
 export async function skillSources(overrideDir) {
   const entries = SKILL_NAMES.map(name => ({
-    name, file: `${name}.md`, sources: [[overrideDir, 'user'], [BUNDLED, 'bundled']],
+    name, display: null, rels: [`${name}.md`, `${name}/SKILL.md`], sources: [[overrideDir, 'user'], [BUNDLED, 'bundled']],
   }))
-  entries.push({ name: 'cover', file: 'SKILL.md', sources: [[COVER_SKILL_DIR, 'bundled']] })
+  entries.push({ name: 'cover', display: 'linyuebanzi-cover-banner/SKILL.md', rels: ['SKILL.md'], sources: [[COVER_SKILL_DIR, 'bundled']] })
   entries.push({
-    name: 'inline-diagram', file: 'SKILL.md',
+    name: 'inline-diagram', display: 'linyuebanzi-inline-diagram/SKILL.md', rels: ['SKILL.md'],
     sources: [[overrideDir ? join(overrideDir, 'linyuebanzi-inline-diagram') : null, 'user'], [INLINE_DIAGRAM_SKILL_DIR, 'bundled']],
   })
   entries.push({
-    name: 'wechat-svg-cards', file: 'SKILL.md',
+    name: 'wechat-svg-cards', display: 'wechat-svg-cards/SKILL.md', rels: ['SKILL.md'],
     sources: [[overrideDir ? join(overrideDir, 'wechat-svg-cards') : null, 'user'], [SVG_CARDS_SKILL_DIR, 'bundled']],
   })
-  return Promise.all(entries.map(async ({ name, file, sources }) => {
-    const displayPath = name === 'cover' ? `linyuebanzi-cover-banner/${file}` : name === 'inline-diagram' ? `linyuebanzi-inline-diagram/${file}` : name === 'wechat-svg-cards' ? `wechat-svg-cards/${file}` : file
+  return Promise.all(entries.map(async ({ name, display, rels, sources }) => {
+    const displayPath = display ?? rels[0]
     for (const [dir, source] of sources) {
       if (!dir) continue
-      const path = join(dir, file)
-      try {
-        const info = await stat(path)
-        if (info.isFile()) return { name, source, path, displayPath, chars: info.size }
-      } catch {
-        // 没有就看下一个
+      for (const rel of rels) {
+        const path = join(dir, rel)
+        try {
+          const info = await stat(path)
+          if (info.isFile()) return { name, source, path, displayPath: display ?? rel, chars: info.size }
+        } catch {
+          // 没有就看下一个
+        }
       }
     }
     return { name, source: 'missing', path: '', displayPath, chars: 0 }
@@ -358,19 +393,44 @@ export function extractJson(text) {
         return end > start ? candidate.slice(start, end + 1) : ''
       })()
     for (const slice of [balanced, lastSlice]) {
-      if (!slice) continue
-      try {
-        return JSON.parse(slice)
-      } catch {
-        try {
-          return JSON.parse(repairLooseJson(slice))
-        } catch {
-          // 换下一个候选
-        }
-      }
+      const value = parseJsonSlice(slice)
+      if (value !== undefined) return value
     }
   }
+  // 模型常在真正的 JSON 前面写带着花括号的思考或示例，导致「首个 { 到末个 }」的切片被拼坏。
+  // 兜底：从每个 { 起点各切一次平衡切片，取第一个能解析成功的。
+  for (const candidate of candidates) {
+    if (!candidate) continue
+    const value = scanJsonObjects(candidate)
+    if (value !== undefined) return value
+  }
   return null
+}
+
+function parseJsonSlice(slice) {
+  if (!slice) return undefined
+  try {
+    return JSON.parse(slice)
+  } catch {
+    try {
+      return JSON.parse(repairLooseJson(slice))
+    } catch {
+      return undefined
+    }
+  }
+}
+
+function scanJsonObjects(candidate) {
+  if (candidate.length > 200_000) return undefined
+  const starts = []
+  for (let i = candidate.length - 1; i >= 0 && starts.length < 400; i--) {
+    if (candidate[i] === '{') starts.push(i)
+  }
+  for (const start of starts.reverse()) {
+    const value = parseJsonSlice(extractBalancedJsonSlice(candidate.slice(start)))
+    if (value !== undefined) return value
+  }
+  return undefined
 }
 
 /** 模型常把整篇包在 ```markdown 里，或者在前面加一句「好的，以下是……」。 */

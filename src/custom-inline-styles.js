@@ -2,7 +2,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
-import { callModel, extractJson, modelVisionSupport, visionCapableModels, visionUnsupportedMessage } from './ai.js'
+import { extractJson, modelVisionSupport, visionCapableModels, visionUnsupportedMessage } from './ai.js'
+import { callValidatedJson, modelTextValue, STRICT_JSON_OUTPUT_TAIL } from './structured-json-call.js'
 import { parseDataImageUri } from './derive-shared.js'
 import { withFileLock } from './store.js'
 import { CUSTOM_INLINE_STYLE_LIMITS } from './custom-inline-style-shared.js'
@@ -717,6 +718,8 @@ function buildAnalyzeSystemPrompt(isRefine, imageCount) {
     '6. 明确禁止参考图原文、Logo、水印、账号名、无法阅读的乱码、画面裁切和与风格冲突的元素。',
     '7. template 中不要出现“例如”“可以”“建议”等元说明；具体示例和分支规则放进 guidance。',
     '8. 保持中文标签为主、英文仅用于必要技术术语，确保手机缩略图下仍清晰。',
+    '9. 篇幅上限：template 总长控制在 800～1500 字，guidance 控制在 300 字以内。超出篇幅会被长度上限截断，导致整次拆解作废。',
+    STRICT_JSON_OUTPUT_TAIL,
   ].filter(Boolean).join('\n\n')
 }
 
@@ -766,11 +769,11 @@ export function parseCustomInlineStyleAnalyzeResult(raw, { requirement = '' } = 
   }
   const cleanRequirement = typeof requirement === 'string' ? requirement.trim() : ''
   const candidate = validateCustomInlineStyleInput({
-    name: typeof parsed.name === 'string' ? parsed.name.trim().slice(0, CUSTOM_INLINE_STYLE_LIMITS.maxName) : '',
-    description: typeof parsed.description === 'string' ? parsed.description.trim().slice(0, CUSTOM_INLINE_STYLE_LIMITS.maxDescription) : '',
+    name: modelTextValue(parsed.name).replace(/\s+/g, ' ').trim().slice(0, CUSTOM_INLINE_STYLE_LIMITS.maxName),
+    description: modelTextValue(parsed.description).replace(/\s+/g, ' ').trim().slice(0, CUSTOM_INLINE_STYLE_LIMITS.maxDescription),
     userRequirement: cleanRequirement,
-    template: parsed.template,
-    guidance: typeof parsed.guidance === 'string' ? parsed.guidance : '',
+    template: modelTextValue(parsed.template),
+    guidance: modelTextValue(parsed.guidance),
   })
   return {
     draft: {
@@ -818,34 +821,24 @@ export async function analyzeCustomInlineStyle(ctx, { referenceImages = [], requ
   if (images.length > 1) Object.assign(userPayload, { referenceImageCount: images.length, multiImagePolicy: 'synthesize-all' })
   const baseUser = JSON.stringify(userPayload)
 
-  let issue = ''
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const raw = await callModel(ctx, {
-      system,
-      user: issue ? `${baseUser}\n\n上次输出未通过质检，请修正后重新只输出 JSON：${issue}` : baseUser,
-      images,
-      strictImages: images.length > 0,
-      task: 'inline-style-analyze',
-      maxTokens: 4000,
-      signal: signal ?? AbortSignal.timeout(90_000),
-    })
-    const parsed = extractJson(raw)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      issue = '未能解析出有效的 JSON 对象。'
-      continue
-    }
-    try {
+  return callValidatedJson(ctx, {
+    system,
+    user: baseUser,
+    images,
+    strictImages: images.length > 0,
+    task: 'inline-style-analyze',
+    label: '插图风格模板',
+    schemaHint: '{"name":"风格名，不超过 16 字","description":"一句话说明，不超过 80 字","template":"只描述视觉语言的模板，不含任何 {{槽位}} 或具体内容","guidance":"使用建议，不超过 300 字"}',
+    signal,
+    parse: parsed => {
       const candidate = validateCustomInlineStyleInput({
-        name: typeof parsed.name === 'string' ? parsed.name.trim().slice(0, CUSTOM_INLINE_STYLE_LIMITS.maxName) : '',
-        description: typeof parsed.description === 'string' ? parsed.description.trim().slice(0, CUSTOM_INLINE_STYLE_LIMITS.maxDescription) : '',
+        name: modelTextValue(parsed.name).replace(/\s+/g, ' ').trim().slice(0, CUSTOM_INLINE_STYLE_LIMITS.maxName),
+        description: modelTextValue(parsed.description).replace(/\s+/g, ' ').trim().slice(0, CUSTOM_INLINE_STYLE_LIMITS.maxDescription),
         userRequirement: cleanRequirement,
-        template: parsed.template,
-        guidance: typeof parsed.guidance === 'string' ? parsed.guidance : '',
+        template: modelTextValue(parsed.template),
+        guidance: modelTextValue(parsed.guidance),
       })
       return { draft: { name: candidate.name, description: candidate.description, template: candidate.template, guidance: candidate.guidance } }
-    } catch (err) {
-      issue = err.message || '风格模板格式不合法。'
-    }
-  }
-  throw httpError(502, `模型未生成合格的插图风格模板：${issue}`)
+    },
+  })
 }

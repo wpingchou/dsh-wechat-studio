@@ -411,23 +411,27 @@ test('修复回归：缺失 meta.json 返 404、更新前软链拒绝、超长�
   )
 })
 
-function mockLlmCtx({ replies, modalities = ['text', 'image'], onCall = null }) {
+function mockLlmCtx({ replies, modalities = ['text', 'image'], onCall = null, onPrepare = null, kinds = [] }) {
   let idx = 0
   return {
     get: name => ({
       agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) },
       llm: {
         listModels: async () => [{ id: 'm', ...(modalities ? { inputModalities: modalities } : {}) }],
-        prepareCall: async () => ({
-          config: {},
-          async *stream(req) {
-            onCall?.(req)
-            const next = replies[Math.min(idx++, replies.length - 1)]
-            if (next instanceof Error) throw next
-            yield { type: 'text-delta', text: typeof next === 'string' ? next : JSON.stringify(next) }
-            yield { type: 'finish', reason: { kind: 'stop' } }
-          },
-        }),
+        prepareCall: async opts => {
+          onPrepare?.(opts)
+          return {
+            config: {},
+            async *stream(req) {
+              onCall?.(req)
+              const i = Math.min(idx++, replies.length - 1)
+              const next = replies[i]
+              if (next instanceof Error) throw next
+              yield { type: 'text-delta', text: typeof next === 'string' ? next : JSON.stringify(next) }
+              yield { type: 'finish', reason: { kind: kinds[i] ?? 'stop' } }
+            },
+          }
+        },
       },
     }[name] ?? null),
   }
@@ -578,6 +582,87 @@ test('analyzeCustomCoverStyle：输入校验、严格视觉门禁、质量重试
   assert.match(sentUserText, /把背景调成亮白纸感/)
   assert.ok(refineCalls[0].messages[0].content.some(p => p.type === 'image'), '微调模式应携带会话参考图')
   assert.equal(refined.draft.usePortrait, true)
+})
+
+test('analyzeCustomCoverStyle：输出被长度上限截断时抬高预算重试，最终错误点明截断而非笼统的 JSON 解析失败', async () => {
+  const refImg = `data:image/png;base64,${makePng(94, 40).toString('base64')}`
+  const good = {
+    name: '黑金杂志风',
+    description: '深炭黑底与香槟金大字',
+    usePortrait: false,
+    template: '21:9 黑底金字，主标题 {{主标题}}，视觉 {{视觉主体}}',
+    guidance: '标题每行不超过 8 字',
+  }
+
+  // 第一次 JSON 没闭合（finish=length）-> 第二次抬高 maxTokens 且提示精简篇幅后成功
+  const calls = []
+  const prepares = []
+  const truncatedCtx = mockLlmCtx({
+    replies: ['{"name":"黑金杂志风","template":"21:9 黑底金字，主标题 {{主标题}}', good],
+    kinds: ['length', 'stop'],
+    onCall: r => calls.push(r),
+    onPrepare: opts => prepares.push(opts),
+  })
+  const analyzed = await analyzeCustomCoverStyle(truncatedCtx, { referenceImages: [refImg], requirement: '黑金高级感' })
+  assert.equal(calls.length, 2)
+  assert.equal(prepares[0].maxTokens, 4000)
+  assert.ok(prepares[1].maxTokens > prepares[0].maxTokens, '截断重试必须抬高 maxTokens')
+  assert.match(calls[1].messages[0].content[0].text, /截断/)
+  assert.equal(analyzed.draft.name, '黑金杂志风')
+
+  // 两次都被截断 -> 502，错误文案要说明是长度上限截断，并提示换模型
+  await assert.rejects(
+    analyzeCustomCoverStyle(mockLlmCtx({
+      replies: ['{"name":"黑金杂志风","template":"21:9 黑底金字 {{主标题}}'],
+      kinds: ['length', 'length'],
+    }), { referenceImages: [refImg] }),
+    err => err.status === 502 && /截断/.test(err.message) && /tokens/.test(err.message),
+  )
+
+  // 模型答非所问（纯散文）-> 502 且带出模型输出开头，便于定位是哪类回答
+  await assert.rejects(
+    analyzeCustomCoverStyle(mockLlmCtx({ replies: ['好的，我先帮你梳理一下这套封面风格的思路。'] }), { referenceImages: [refImg] }),
+    err => err.status === 502 && /未能解析出有效的 JSON 对象/.test(err.message) && /模型输出开头/.test(err.message),
+  )
+
+  // 模型把 template 拆成数组、guidance 写成对象、usePortrait 写成字符串时仍能落成合法草稿
+  const tolerant = await analyzeCustomCoverStyle(mockLlmCtx({
+    replies: [{
+      name: '扁平纸感风',
+      description: '米白纸底与克莱因蓝几何块',
+      usePortrait: 'false',
+      template: ['21:9 米白纸底', '主标题 {{主标题}}', '右侧视觉 {{视觉主体}}'],
+      guidance: { 选词: '标题限 10 字' },
+    }],
+  }), { referenceImages: [refImg] })
+  assert.equal(tolerant.draft.usePortrait, false)
+  assert.match(tolerant.draft.template, /主标题 \{\{主标题\}\}\n右侧视觉/)
+  assert.match(tolerant.draft.guidance, /选词: 标题限 10 字/)
+})
+
+test('analyzeCustomCoverStyle：模型把 JSON 写成散文时，第三次走格式化修复仍能拿到合法草稿', async () => {
+  const refImg = `data:image/png;base64,${makePng(94, 40).toString('base64')}`
+  const good = {
+    name: '黑金杂志风',
+    description: '深炭黑底与香槟金大字',
+    usePortrait: false,
+    template: '21:9 黑底金字，主标题 {{主标题}}，视觉 {{视觉主体}}',
+    guidance: '标题每行不超过 8 字',
+  }
+  const calls = []
+  const ctx = mockLlmCtx({
+    replies: [
+      '好的，我先把这套风格的要点梳理一下：深炭黑底、香槟金衬线大字、留白要多。',
+      '再补充一句：主标题建议两行，字号拉开差距。',
+      good,
+    ],
+    onCall: r => calls.push(r),
+  })
+  const analyzed = await analyzeCustomCoverStyle(ctx, { referenceImages: [refImg] })
+  assert.equal(calls.length, 3, '两轮直解失败后应再发一次格式化请求')
+  assert.match(calls[2].messages[0].content[0].text, /目标结构/)
+  assert.equal(analyzed.draft.name, '黑金杂志风')
+  assert.match(analyzed.draft.template, /\{\{主标题\}\}/)
 })
 
 test('previewCustomCoverStyle：分阶段回调、usePortrait 透传肖像照、裁切存草稿与 MiniMax 超时不重试', async () => {

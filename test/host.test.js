@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { cleanMarkdown, extractJson, listModels, loadSkill, modelInfo, setModelOverride } from '../src/ai.js'
+import { cleanMarkdown, extractJson, listModels, loadSkill, modelInfo, setModelOverride, skillSources } from '../src/ai.js'
 import { applyOps, blockKind, createArticle, fixGroups, fixPlan, isCheckable, revisionChanges, snapshot, splitMarkdown, toMarkdown, undo } from '../src/article.js'
 import { checkBanner, detectionText, renderLayout } from '../src/layout.js'
 import { bannerGuide, normalizeSpec } from '../src/banner.js'
@@ -109,6 +109,11 @@ test('extractJson 容忍代码块和前后说明', () => {
   assert.deepEqual(extractJson('好的：\n```json\n{"a":1}\n```\n完毕'), { a: 1 })
   assert.deepEqual(extractJson('结果是 {"ops":[{"op":"delete","block":1}]} 就这些'), { ops: [{ op: 'delete', block: 1 }] })
   assert.equal(extractJson('没有 JSON'), null)
+  // 带推理过程的模型会先在答案前写几段带花括号的思考，首尾切片会被拼坏，必须逐个对象起点重试
+  assert.deepEqual(
+    extractJson('先想想 {背景} 与 {标题} 的关系。\n再看 {a: 旧示例} 这种非法写法。\n最终答案：{"name":"黑金","template":"{{主标题}}"}'),
+    { name: '黑金', template: '{{主标题}}' },
+  )
   assert.equal(cleanMarkdown('```markdown\n# 标题\n\n正文\n```'), '# 标题\n\n正文')
 })
 
@@ -130,6 +135,23 @@ test('loadSkill 去除 LF 和 CRLF front matter，也支持文件末尾结束标
       assert.equal(await loadSkill('writer', dir), body.trim())
     }
   }
+})
+
+test('skill 支持目录形态：读 SKILL.md 并附上 references，skillSources 给出目录内路径', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ws-skill-folder-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'writer', 'references'), { recursive: true })
+  writeFileSync(join(dir, 'writer', 'SKILL.md'), '---\nname: writer\n---\n# 正文\n\n主体规则。')
+  writeFileSync(join(dir, 'writer', 'references', 'layout.md'), '# 版式\n\n正文 15px。')
+  const text = await loadSkill('writer', dir)
+  assert.ok(text.startsWith('# 正文'))
+  assert.ok(text.includes('## 参考 · layout'))
+  assert.ok(text.includes('正文 15px。'))
+
+  const sources = await skillSources(dir)
+  const entry = sources.find(item => item.name === 'writer')
+  assert.equal(entry.displayPath, 'writer/SKILL.md')
+  assert.equal(entry.source, 'user')
 })
 
 test('打包的 PDF 引擎无需 Chrome 或 pdftotext 即可提取文字', async () => {
@@ -533,7 +555,9 @@ test('一键处理流水线：只改点名的段，整批一次撤销，列出 [
   await pipeline.fixAll(article.id)
   let saved = (await store.read()).articles[0]
   assert.equal(calls.length, 2)
-  assert.match(calls[0], /【1】（AIGC 值 0.99）/, 'AI 特征那组先改')
+  // 三组同时跑，跨组谁先发出请求取决于谁先读完文件，顺序不可断言；
+  // 「AI 特征的组排前面」由上面 fixGroups 的用例确定性覆盖。
+  assert.ok(calls.some(c => /【1】（AIGC 值 0.99）/.test(c)), 'AI 特征那组一定要改')
   assert.deepEqual(saved.blocks.map(b => b.check?.status ?? null), ['fixed', 'fixed', 'fixed', null, 'fixed', 'fixed', 'pass', 'flag', 'flag', 'flag'])
   assert.equal(saved.blocks[6].text, before[6], '没点名的段不动')
   assert.equal(saved.blocks[0].prev, before[0])
