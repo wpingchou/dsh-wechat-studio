@@ -2,6 +2,7 @@
 import React from 'react'
 import { DERIVE_LIMITS } from '../src/derive-shared.js'
 import { isNewerRelease } from '../src/version.js'
+import { homeInsightsSource, readsByDraft } from './draft-home-model.js'
 import { deriveDraftKey, mergeRedesignedXhsCardDraft, xhsCardDraftSignature } from './derive-draft-model.js'
 import { applyTestJobToDraft } from './custom-cover-style-model.js'
 import { applyInlineTestJobToDraft } from './custom-inline-style-model.js'
@@ -11,7 +12,7 @@ export function countCurrentParagraphDrafts(blocks, drafts) {
   return blocks.filter(block => drafts.has(block.id)).length
 }
 
-let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, prep: null, activeBagId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null }
+let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, prep: null, activeBagId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null }
 const listeners = new Set()
 let timer = null
 let collabTimer = null
@@ -426,7 +427,7 @@ export function postJson(path, body, options = {}) {
   return request(path, { ...options, method: 'POST', headers: { 'content-type': 'application/json', ...(options.headers ?? {}) }, body: JSON.stringify(body) })
 }
 
-const bodyKey = (current, brand) => (current ? [current.id, current.title, current.banner?.style, current.banner?.at, current.followCard, current.endMark, current.imageFrame, brand?.author, brand?.slogan, ...current.blocks.map(b => b.text)].join('\u0001') : '')
+const bodyKey = (current, brand) => (current ? [current.id, current.title, current.banner?.style, current.banner?.at, current.followCard, current.endMark, current.imageFrame, current.layoutPreferences?.color ?? '', brand?.author, brand?.slogan, ...current.blocks.map(b => b.text)].join('\u0001') : '')
 
 export function loadRevisions(id, signal) {
   return request(`revisions?${new URLSearchParams({ id })}`, { signal })
@@ -695,7 +696,7 @@ export async function uploadPortrait(file) {
   return url
 }
 
-export async function copyText(text, done) {
+export async function copyText(text, done, { onFail } = {}) {
   let ok = false
   try {
     await navigator.clipboard.writeText(text)
@@ -709,11 +710,12 @@ export async function copyText(text, done) {
     try { ok = document.execCommand('copy') } catch { ok = false }
     area.remove()
   }
-  toast(ok ? done : '浏览器没让写剪贴板，请手动复制', !ok)
+  if (!ok && onFail) onFail()
+  else toast(ok ? done : '浏览器没让写剪贴板，请手动复制', !ok)
   return ok
 }
 
-export async function copyRichText(html, done = '已复制动画卡片') {
+export async function copyRichText(html, done = '已复制动画卡片', { onFail } = {}) {
   const plain = html.replace(/<[^>]+>/g, '')
   let ok = false
   const legacy = event => {
@@ -734,7 +736,8 @@ export async function copyRichText(html, done = '已复制动画卡片') {
       ok = true
     } catch {}
   }
-  toast(ok ? done : '浏览器没让写剪贴板，请在排版预览中复制', !ok)
+  if (!ok && onFail) onFail()
+  else toast(ok ? done : '浏览器没让写剪贴板，请在排版预览中复制', !ok)
   return ok
 }
 
@@ -1142,10 +1145,28 @@ function acceptInsights(data) {
   setState({ insights: data, insightsRange: data.range, insightsError: null })
 }
 
+/** 只取复盘数据、不写入共享状态（首页要全时段阅读数，不能改动复盘页选中的时间范围）。 */
+export const fetchInsights = range => request(`insights/data?${new URLSearchParams({ range })}`)
+
+/** 全时段阅读数（首页、排期页共用）：复盘页选了近 7/30 天时另取一份 all，不动共享状态；取不到就是空 Map。 */
+export function useAllTimeReads() {
+  const insights = useStudio(s => s.insights)
+  const insightsRange = useStudio(s => s.insightsRange)
+  const [allInsights, setAllInsights] = React.useState(null)
+  const insightsSource = homeInsightsSource(insights, insightsRange)
+  React.useEffect(() => {
+    if (insightsSource !== 'fetch') return
+    let live = true
+    fetchInsights('all').then(next => { if (live) setAllInsights(next) }, () => { if (live) setAllInsights(null) })
+    return () => { live = false }
+  }, [insightsSource, insights])
+  return React.useMemo(() => readsByDraft(insightsSource === 'store' ? insights : allInsights), [insightsSource, insights, allInsights])
+}
+
 export async function loadInsights(range) {
   const target = range ?? snap.insightsRange ?? 'all'
   try {
-    acceptInsights(await request(`insights/data?${new URLSearchParams({ range: target })}`))
+    acceptInsights(await fetchInsights(target))
   } catch (err) {
     setState({ insightsError: err.message })
   }

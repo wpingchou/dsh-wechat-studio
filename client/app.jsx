@@ -12,31 +12,33 @@ import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, resolveCoverStyleName } from '
 // 稿面：左边对话改稿，中间是稿子和纸边批注，右边是标题、朱雀质检和导出。
 import React from 'react'
 import { cardMarkdown, emphasisFormats, formatSelection, insertFormats } from './editor-format.js'
-import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadModels, loadRevisions, loadSettings, loadSkills, loadStyleProfile, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, saveSettings, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, testWechat, testZhuque, toast, uploadImage, uploadPortrait, uploadReport, useStudio } from './state.js'
+import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadModels, loadRevisions, loadSettings, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, saveSettings, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, testWechat, testZhuque, toast, uploadImage, uploadPortrait, uploadReport, useAllTimeReads, useStudio } from './state.js'
 import { apiUrl, getHostBridge, getHostKind } from './runtime.js'
 import { deriveDigest, MAX_DIGEST } from '../src/wechat-meta.js'
 import { diffInline } from './text-diff.js'
-import { CustomCoverStyleCard, CustomCoverStyleWizard, CustomCoverTestBanner } from './custom-cover-style.jsx'
-import { CustomInlineStyleCard, CustomInlineStyleWizard } from './custom-inline-style.jsx'
+import { CustomCoverStyleWizard, CustomCoverTestBanner } from './custom-cover-style.jsx'
+import { CustomInlineStyleWizard } from './custom-inline-style.jsx'
 import { hasUnsavedDeriveDrafts } from './derive-draft-model.js'
 import { DeriveView } from './derive.jsx'
-import { canDeleteDraft, isDraftReady, readMinutes, summarizeDraftHome } from './draft-home-model.js'
+import { buildDraftHome, canDeleteDraft, HOME_TABS, readinessHint, readMinutes } from './draft-home-model.js'
 import { FeedCardPreview } from './feed-preview.jsx'
-import { imageHostPatch, imageHostSecretSet, imageHostView } from './image-host-model.js'
+import { LayoutPanel, runSectionSubtitles } from './layout-panel.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
+import { MoreMenu, useKeepInView } from './style-row.jsx'
+import { modelLabel, nextFlaggedId, noteLabel, paperStatus } from './paper-model.js'
 import { MarkdownImportFields } from './markdown-import.jsx'
 import { AnimatedNumber, scrollBehavior, SlidingTabs, useDialogClose, usePresence, usePresenceValue, useSlidingIndicator } from './motion.jsx'
-import { isQuickCaptureShortcut } from './prep-model.js'
+import { isQuickCaptureShortcut, prepDateline } from './prep-model.js'
 import { PrepView, QuickCaptureModal, SourceBagCard } from './prep.jsx'
 import { ScheduleView } from './schedule.jsx'
+import { SkillsView } from './skills-page.jsx'
 import { isSvgCardText, SvgCardBlock, SvgCardsPane } from './svg-cards.jsx'
 import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.jsx'
-import { TodayStrip } from './today.jsx'
+import { TodayStrip, useMinuteNow } from './today.jsx'
 import { InsightsContextCard } from './insights-context.jsx'
-import { END_MARK_STYLES } from '../src/end-mark.js'
-import { IMAGE_FRAME_STYLES } from '../src/image-frame.js'
-import { WritingStyleCard, WritingStyleWizard } from './writing-style.jsx'
+import { sectionSubtitleStats } from './layout-panel-model.js'
+import { WritingStyleWizard } from './writing-style.jsx'
 
 const ICONS = {
   check: 'M3 8.5l3.2 3.2L13 5',
@@ -57,6 +59,8 @@ const ICONS = {
   key: 'M5.5 5a3 3 0 100 6 3 3 0 000-6zM8.5 8h5.5M11.5 8v2.2M14 8v2.2',
   search: 'M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.4 10.4L13.5 13.5',
   spark: 'M7 2l1.3 3.7L12 7l-3.7 1.3L7 12l-1.3-3.7L2 7l3.7-1.3zM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z',
+  list: 'M6 4h7.5M6 8h7.5M6 12h7.5M2.5 4h.01M2.5 8h.01M2.5 12h.01',
+  up: 'M4 10l4-4 4 4',
   user: 'M8 8.2a2.8 2.8 0 100-5.6 2.8 2.8 0 000 5.6zM3.2 13.5a4.8 4.8 0 019.6 0',
   quickNote: 'M10.8 2.4l2.8 2.8-7.4 7.4-3.2.5.5-3.2zM2.5 13.8h11',
   arrowUp: 'M8 12.5V3.5M4.5 7L8 3.5 11.5 7',
@@ -264,17 +268,12 @@ function clearArticleLocalState(articleId) {
   if (hadDrafts) setState(s => ({ draftVersion: (s.draftVersion ?? 0) + 1 }))
 }
 
-function PaperNavigation({ article, target, onJump }) {
-  const editing = useStudio(s => s.editing)
-  const pending = useStudio(s => s.pending)
+function PaperOutline({ article, onJump }) {
   const details = React.useRef(null)
-  const lastId = lastParagraph(article.id)
-  const blocks = article.blocks.map((block, index) => ({ ...block, number: index + 1 }))
-  const headings = blocks.filter(block => block.kind === 'heading')
-  const waiting = blocks.filter(block => block.check?.status === 'flag')
-  const position = blocks.findIndex(block => block.id === (target ?? editing ?? lastId)) + 1
-  const resume = blocks.find(block => block.id === lastId)
-  const next = waiting.find(block => block.number > position) ?? waiting[0]
+  const listRef = React.useRef(null)
+  const [listOpen, setListOpen] = React.useState(false)
+  useKeepInView(listRef, listOpen)
+  const headings = article.blocks.flatMap((block, index) => block.kind === 'heading' ? [{ ...block, number: index + 1 }] : [])
   React.useEffect(() => {
     const dismiss = event => {
       if (details.current?.open && !details.current.contains(event.target)) details.current.open = false
@@ -282,27 +281,31 @@ function PaperNavigation({ article, target, onJump }) {
     document.addEventListener('pointerdown', dismiss)
     return () => document.removeEventListener('pointerdown', dismiss)
   }, [])
-  return <div className="ws-paper-nav">
-    <details ref={details} className="ws-unsaved-menu" onKeyDown={event => {
-      if (event.key === 'Escape') {
+  return <details ref={details} className="ws-unsaved-menu ws-pp-outline" onToggle={event => setListOpen(event.currentTarget.open)} onKeyDown={event => {
+    if (event.key === 'Escape') {
+      details.current.open = false
+      details.current.querySelector('summary')?.focus()
+    }
+  }}>
+    <summary className="ws-icon-btn" aria-label="正文目录" title="正文目录"><Icon name="list" /></summary>
+    <nav ref={listRef} className="ws-unsaved-list" aria-label="正文小标题">
+      {headings.length ? headings.map(block => <button type="button" key={block.id} onClick={() => {
         details.current.open = false
-        details.current.querySelector('summary')?.focus()
-      }
-    }}>
-      <summary className="ws-btn">正文目录</summary>
-      <nav className="ws-unsaved-list" aria-label="正文小标题">
-        {headings.length ? headings.map(block => <button type="button" key={block.id} onClick={() => {
-          details.current.open = false
-          onJump(block.id, true)
-        }}><b>{block.number}</b><span>{plainOf(block.text)}</span></button>) : <p className="ws-muted ws-small">这篇文章还没有小标题。</p>}
-      </nav>
-    </details>
-    {next ? <button type="button" className="ws-btn" onClick={() => onJump(next.id, true)}>下一处待处理 <span className="ws-muted">· {waiting.length}</span></button> : null}
-    {resume ? <button type="button" className="ws-btn" disabled={Boolean(article.job || pending)} onClick={() => {
-      onJump(resume.id)
-      openParagraph(article.id, resume.id)
-    }}>接着改第 {resume.number} 段</button> : null}
-  </div>
+        onJump(block.id, true)
+      }}><b>{block.number}</b><span>{plainOf(block.text)}</span></button>) : <p className="ws-muted ws-small">这篇文章还没有小标题。</p>}
+    </nav>
+  </details>
+}
+
+function ResumeButton({ article, onJump }) {
+  const pending = useStudio(s => s.pending)
+  const index = article.blocks.findIndex(block => block.id === lastParagraph(article.id))
+  if (index < 0) return null
+  const resume = article.blocks[index]
+  return <button type="button" className="ws-pp-text-btn" disabled={Boolean(article.job || pending)} onClick={() => {
+    onJump(resume.id)
+    openParagraph(article.id, resume.id)
+  }}>接着改第 {index + 1} 段</button>
 }
 
 function UnsavedParagraphs({ article }) {
@@ -312,6 +315,8 @@ function UnsavedParagraphs({ article }) {
   const [open, setOpen] = React.useState(false)
   const { mounted: menuMounted, closing: menuClosing } = usePresence(open)
   const root = React.useRef(null)
+  const listRef = React.useRef(null)
+  useKeepInView(listRef, menuMounted)
   const stored = draftsFor(article.id)
   const drafts = article.blocks.flatMap((block, index) => stored.has(block.id) ? [{ block, number: index + 1 }] : [])
   React.useEffect(() => {
@@ -327,11 +332,11 @@ function UnsavedParagraphs({ article }) {
       root.current?.querySelector('button')?.focus()
     }
   }}>
-    <button type="button" className="ws-btn" aria-expanded={open} disabled={Boolean(article.job || pending)} onClick={() => setOpen(!open)}
+    <button type="button" className="ws-pp-text-btn" aria-expanded={open} disabled={Boolean(article.job || pending)} onClick={() => setOpen(!open)}
       title={storageFailed ? '本地暂存失败，退出前请保存正文' : '未保存修改已在本机暂存'}>
       {drafts.length} 段未保存
     </button>
-    {menuMounted ? <div className={`ws-unsaved-list${menuClosing ? ' is-closing' : ''}`} aria-label="未保存段落">
+    {menuMounted ? <div ref={listRef} className={`ws-unsaved-list${menuClosing ? ' is-closing' : ''}`} aria-label="未保存段落">
       {drafts.map(({ block, number }) => <button key={block.id} type="button" disabled={Boolean(article.job || pending)} onClick={() => {
         setOpen(false)
         if (getState().view !== 'paper') openArticleView(article, 'paper')
@@ -814,7 +819,7 @@ function Editor({ articleId, block, number, sectionNumber, layoutPreferences, pa
 
 function Annotation({ block, job }) {
   const check = block.check
-  const compare = block.previousText != null ? <button type="button" className="ws-btn" onClick={() => setState({ dialog: 'block-revision', revisionBlockId: block.id })}>看改动</button> : null
+  const compare = block.previousText != null ? <button type="button" className="ws-note-btn" onClick={() => setState({ dialog: 'block-revision', revisionBlockId: block.id })}>看改动</button> : null
   if ((job?.kind === 'fix' && job.target === block.id) || (job?.kind === 'fixall' && job.targets.includes(block.id))) return <div className="ws-note is-busy"><span className="ws-shimmer">正在改写这一段…</span></div>
   if (!check) return compare ? <div className="ws-note-actions">{compare}</div> : null
   if (check.status === 'pass') return <div className="ws-mark is-pass"><Icon name="check" size={14} />已通过 {compare}</div>
@@ -823,33 +828,28 @@ function Annotation({ block, job }) {
     return (
       <div className="ws-note">
         <p className="ws-note-title">已改写，等下一轮检测</p>
-        {compare || block.hasPrev ? <div className="ws-note-actions">{compare}{block.hasPrev ? <button type="button" className="ws-btn" onClick={() => act('block/revert', { blockId: block.id })}>退回上一版</button> : null}</div> : null}
+        {compare || block.hasPrev ? <div className="ws-note-actions">{compare}{block.hasPrev ? <button type="button" className="ws-note-btn" onClick={() => act('block/revert', { blockId: block.id })}>退回上一版</button> : null}</div> : null}
       </div>
     )
   }
   if (check.status !== 'flag') return compare
-  const label = check.level === 'ai' ? 'AI 特征' : '疑似 AI'
-  const source = check.source === 'api' ? 'API' : 'PDF'
-  const score = check.source === 'api'
-    ? `分类置信度 ${Math.round(check.score * 100)}%`
-    : `报告得分 ${check.score}`
   return (
     <div className="ws-note is-flag">
-      <p className="ws-note-title">朱雀 {source}：{label}<span className="ws-score">{score}</span></p>
+      <p className="ws-note-title">{noteLabel(check)}</p>
       {check.worse ? <p className="ws-note-text">改完分数反而升了，建议退回上一版的写法。</p>
         : check.fixes >= 2 ? <p className="ws-note-text">这一段已经改过两轮。建议你用自己平时说话的方式重说一遍，点正文就能直接改。</p>
         : check.source !== 'api' && check.score < 0.6 ? <p className="ws-note-text">0.5–0.6 是噪声带，每次重测都会浮动，可以不改。</p> : null}
       <div className="ws-note-actions">
         {compare}
-        {check.worse && block.hasPrev ? <button type="button" className="ws-btn is-primary" onClick={() => act('block/revert', { blockId: block.id })}>退回上一版</button>
-          : <button type="button" className="ws-btn is-primary" disabled={Boolean(job)} onClick={() => act('block/fix', { blockId: block.id })}>改这段</button>}
-        <button type="button" className="ws-btn" onClick={() => act('block/keep', { blockId: block.id })}>保留</button>
+        {check.worse && block.hasPrev ? <button type="button" className="ws-note-btn is-main" onClick={() => act('block/revert', { blockId: block.id })}>退回上一版</button>
+          : <button type="button" className="ws-note-btn is-main" disabled={Boolean(job)} onClick={() => act('block/fix', { blockId: block.id })}>改这段</button>}
+        <button type="button" className="ws-note-btn" onClick={() => act('block/keep', { blockId: block.id })}>保留</button>
       </div>
     </div>
   )
 }
 
-function PaperTitle({ article, busy }) {
+function PaperTitle({ article, busy, chars }) {
   const [editing, setEditing] = React.useState(false)
   const [draft, setDraft] = React.useState(article.title)
   const [saving, setSaving] = React.useState(false)
@@ -912,8 +912,13 @@ function PaperTitle({ article, busy }) {
       </div>
     </div>
   )
-  return <h1 className="ws-title"><button type="button" className="ws-title-button" disabled={busy}
-    title="点击编辑标题" onClick={start}>{article.title || '还没有标题'}</button></h1>
+  return (
+    <>
+      <h1 className="ws-title"><button type="button" className="ws-title-button" disabled={busy}
+        title="点击编辑标题" onClick={start}>{article.title || '还没有标题'}</button></h1>
+      {chars != null ? <span className="ws-pp-paper-meta">{chars.toLocaleString()} 字 · 约 {readMinutes(chars)} 分钟读完</span> : null}
+    </>
+  )
 }
 
 function BlankDraftCard({ article, busy }) {
@@ -1094,7 +1099,7 @@ function InlineBlockComposer({ articleId, afterBlockId = null, afterNumber = nul
   )
 }
 
-function Paper({ article, reviewTarget, reviewPulse, searchMatchedIds }) {
+function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) {
   const editing = useStudio(s => s.editing)
   const job = article.job
   const pending = useStudio(s => s.pending)
@@ -1111,7 +1116,7 @@ function Paper({ article, reviewTarget, reviewPulse, searchMatchedIds }) {
     return (
       <div className="ws-sheet-wrap is-neo">
         <div className="ws-row">
-          <div className="ws-sheet is-first"><PaperTitle key={article.id} article={article} busy={Boolean(job || pending)} /></div>
+          <div className="ws-sheet is-first"><PaperTitle key={article.id} article={article} chars={chars} busy={Boolean(job || pending)} /></div>
           <div className="ws-margin" />
         </div>
         <div className="ws-row">
@@ -1128,7 +1133,7 @@ function Paper({ article, reviewTarget, reviewPulse, searchMatchedIds }) {
   return (
     <div className="ws-sheet-wrap is-neo">
       <div className="ws-row">
-        <div className="ws-sheet is-first"><PaperTitle key={article.id} article={article} busy={busy} /></div>
+        <div className="ws-sheet is-first"><PaperTitle key={article.id} article={article} chars={chars} busy={busy} /></div>
         <div className="ws-margin" />
       </div>
       {article.blocks.map((block, index) => {
@@ -1215,73 +1220,28 @@ function Paper({ article, reviewTarget, reviewPulse, searchMatchedIds }) {
   )
 }
 
-function BannerBar({ article }) {
-  const banner = article.banner
-  const job = article.job
-  const making = job?.kind === 'banner'
-  const failed = !making && !banner.ready && article.notice?.error && article.notice.text.startsWith('做开头横幅')
-  return (
-    <div className="ws-bannerbar">
-      <span className="ws-pane-title">开头横幅</span>
-      <SlidingTabs activeKey={banner.style} className="ws-tabs" role="radiogroup" aria-label="开头横幅风格">
-        {banner.choices.map(choice => (
-          <button type="button" role="radio" key={choice.id} aria-checked={banner.style === choice.id} className={banner.style === choice.id ? 'is-on' : ''} disabled={Boolean(job)}
-            onClick={() => { if (choice.id !== banner.style) act('banner/style', { style: choice.id }) }}>{choice.name}</button>
-        ))}
-      </SlidingTabs>
-      <span className="ws-bannerbar-status">
-        {making ? <span className="ws-shimmer">正在按文章做横幅…</span>
-          : failed ? <span className="ws-warn">横幅没做出来</span>
-          : banner.style !== 'none' && banner.ready ? (banner.warnings.length ? <span className="ws-warn" title={banner.warnings.join('\n')}>有 {banner.warnings.length} 处超字数，可能挤在一起</span> : <span className="ws-ok"><Icon name="check" size={13} />已生成</span>) : null}
-      </span>
-      <span className="ws-grow" />
-      {banner.style !== 'none' ? <button type="button" className="ws-link" disabled={Boolean(job)} onClick={() => act('banner/generate')}>{banner.ready || failed ? '重新生成' : '生成'}</button> : null}
-    </div>
-  )
-}
-
-function sectionSubtitleStats(article) {
-  if (article?.sectionSubtitles && typeof article.sectionSubtitles.total === 'number') {
-    return article.sectionSubtitles
-  }
-  let total = 0
-  let withSubtitle = 0
-  for (const block of article?.blocks ?? []) {
-    const line = String(block?.text ?? '').trim()
-    if (!line || line.includes('\n') || !/^##[ \t]+\S/.test(line)) continue
-    total += 1
-    const rest = line.replace(/^##[ \t]+/, '')
-    const pipe = rest.indexOf('|')
-    if (pipe !== -1 && rest.slice(pipe + 1).trim()) withSubtitle += 1
-  }
-  return { total, withSubtitle, missing: total - withSubtitle }
-}
-
-async function runSectionSubtitles(article) {
-  await act('headings/subtitles', { id: article.id })
-}
-
 function LayoutView({ article, brand, mp }) {
   const pending = useStudio(s => s.pending)
   const layout = useStudio(s => s.layout)
   const tried = useStudio(s => s.bannerTried)
-  const hasDirectModel = useStudio(s => Boolean(s.data?.model))
-  const h2Stats = sectionSubtitleStats(article)
-  const generatingSubtitles = article.job?.kind === 'subtitles' || pending === 'headings/subtitles'
   const [previewMode, setPreviewMode] = React.useState('article')
+  const [info, setInfo] = React.useState(null) // 最近一次成功读到的 studioLayout.info()
+  const [ready, setReady] = React.useState(false) // 当前 iframe 的接口是否就绪
+  const [picked, setPicked] = React.useState(null) // 风格 / 配色点下去、保存结果回来之前的选中态
   const frame = React.useRef(null)
-  React.useEffect(() => { setPreviewMode('article') }, [article.id])
-  React.useEffect(() => {
-    const dismiss = () => frame.current?.contentWindow?.dismissLayoutPopovers?.()
-    const onKeyDown = event => { if (event.key === 'Escape') dismiss() }
-    document.addEventListener('pointerdown', dismiss, true)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', dismiss, true)
-      document.removeEventListener('keydown', onKeyDown)
+  React.useEffect(() => { setPreviewMode('article'); setInfo(null); setPicked(null) }, [article.id])
+  const showFrame = Boolean(layout?.html) && !layout.loading && !layout.error
+  const legacy = showFrame && !layout.html.includes('window.studioLayout=')
+  const readInfo = () => {
+    try {
+      const bridge = frame.current?.contentWindow?.studioLayout
+      if (!bridge) return
+      setInfo(bridge.info())
+      setReady(true)
+    } catch {
+      // The frame is replaced when a new preview arrives.
     }
-  }, [])
-  const enhanced = layout?.html?.includes('window.setStudioOptions=')
+  }
   const syncOptions = () => {
     const banner = article.banner
     try {
@@ -1298,12 +1258,63 @@ function LayoutView({ article, brand, mp }) {
       // The frame is replaced when a new preview arrives.
     }
   }
+  // iframe 里的点击和按键到不了成稿台的文档：转发过来，让「···」菜单点外面就关、Esc 也能关菜单和自查
+  const forwardEvents = () => {
+    const doc = frame.current?.contentDocument
+    if (!doc) return
+    doc.addEventListener('pointerdown', () => document.dispatchEvent(new Event('pointerdown', { bubbles: true })))
+    doc.addEventListener('keydown', event => {
+      if (event.key === 'Escape') document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+  }
+  const connect = () => { forwardEvents(); syncOptions(); readInfo() }
+  const lookAt = React.useRef(null)
+  const onLook = index => {
+    if (previewMode === 'article') frame.current?.contentWindow?.studioLayout?.focusVideo(index)
+    else { lookAt.current = index; setPreviewMode('article') }
+  }
+  React.useEffect(() => {
+    if (previewMode !== 'article' || lookAt.current == null) return
+    const index = lookAt.current
+    lookAt.current = null
+    frame.current?.contentWindow?.studioLayout?.focusVideo(index)
+  }, [previewMode])
   React.useLayoutEffect(() => {
     syncOptions()
     const iframe = frame.current
     iframe?.addEventListener('studio-options-ready', syncOptions)
     return () => iframe?.removeEventListener('studio-options-ready', syncOptions)
   }, [article, layout, pending])
+  React.useEffect(() => {
+    const iframe = frame.current
+    setReady(false)
+    if (!iframe) return undefined
+    iframe.addEventListener('studio-options-ready', readInfo)
+    iframe.addEventListener('studio-layout-change', readInfo)
+    return () => {
+      iframe.removeEventListener('studio-options-ready', readInfo)
+      iframe.removeEventListener('studio-layout-change', readInfo)
+    }
+  }, [showFrame, layout?.key])
+  const onSelect = async (style, theme) => {
+    const bridge = frame.current?.contentWindow?.studioLayout
+    if (!bridge) return
+    setPicked({ style, theme })
+    try {
+      await bridge.select(style, theme)
+    } finally {
+      setPicked(null)
+      readInfo()
+    }
+  }
+  // 存新的自定义色：页面里还没有这个色，走服务端，bodyKey 变了 iframe 会重载
+  const onApplyColor = async (style, color) => {
+    setPicked({ style, theme: 'custom' })
+    const ok = await act('layout/preferences', { id: article.id, style, theme: 'custom', color })
+    if (!ok) setPicked(null)
+    return ok
+  }
+  React.useEffect(() => { if (layout?.key) setPicked(null) }, [layout?.key])
   const banner = article.banner
   const tryKey = `${article.id}:${banner.style}`
   // 第一次打开排版、当前风格还没有横幅时，自动做一次；失败了不再自动重试
@@ -1317,112 +1328,26 @@ function LayoutView({ article, brand, mp }) {
   if (article.job?.kind === 'banner' && !layout?.html) content = <div className="ws-center"><span className="ws-shimmer">先按文章做开头横幅，做好就排版…</span></div>
   else if (!layout || layout.loading) content = <div className="ws-center"><span className="ws-shimmer">正在排版…</span></div>
   else if (layout.error) content = <div className="ws-center"><p className="ws-muted">排版失败：{layout.error}</p><button type="button" className="ws-btn" onClick={loadLayout}>重试</button></div>
-  else {
-    content = (
-      <>
-        {!layout.html.includes('id="review-panel"') ? (
-          <details className="ws-layout-report"><summary>自查报告</summary><pre>{layout.report}</pre></details>
-        ) : null}
-        <iframe key={layout.key} ref={frame} onLoad={syncOptions} className="ws-frame" title="公众号排版预览" srcDoc={layout.html} allow="clipboard-write" />
-      </>
-    )
-  }
+  else content = <iframe key={layout.key} ref={frame} onLoad={connect} className="ws-frame" title="公众号排版预览" srcDoc={layout.html} allow="clipboard-write" />
+  const modeSwitch = (
+    <SlidingTabs activeKey={previewMode} className="ws-tabs ws-lp-mode" role="tablist" aria-label="排版预览模式">
+      <button type="button" role="tab" aria-selected={previewMode === 'article'} className={previewMode === 'article' ? 'is-on' : ''} onClick={() => setPreviewMode('article')}>正文</button>
+      <button type="button" role="tab" aria-selected={previewMode === 'feed'} className={previewMode === 'feed' ? 'is-on' : ''} onClick={() => setPreviewMode('feed')}>信息流卡片</button>
+    </SlidingTabs>
+  )
   return (
     <div className="ws-layout">
-      <div className="ws-layout-modebar">
-        <SlidingTabs activeKey={previewMode} className="ws-tabs" role="tablist" aria-label="排版预览模式">
-          <button type="button" role="tab" aria-selected={previewMode === 'article'} className={previewMode === 'article' ? 'is-on' : ''} onClick={() => setPreviewMode('article')}>正文预览</button>
-          <button type="button" role="tab" aria-selected={previewMode === 'feed'} className={previewMode === 'feed' ? 'is-on' : ''} onClick={() => setPreviewMode('feed')}>信息流卡片</button>
-        </SlidingTabs>
-        {previewMode === 'article' ? (
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-            <div className="ws-endmark-picker">
-              <span className="ws-endmark-label">配图框</span>
-              <SlidingTabs activeKey={article.imageFrame ?? 'tab'} className="ws-tabs" role="radiogroup" aria-label="配图外框样式">
-                {IMAGE_FRAME_STYLES.map(item => {
-                  const active = (article.imageFrame ?? 'tab') === item.id
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      className={active ? 'is-on' : ''}
-                      title={item.desc}
-                      disabled={pending === 'layout/image-frame'}
-                      onClick={() => { if (!active) void act('layout/image-frame', { id: article.id, style: item.id }) }}
-                    >
-                      {item.name}
-                    </button>
-                  )
-                })}
-              </SlidingTabs>
-            </div>
-            <div className="ws-endmark-picker">
-              <span className="ws-endmark-label">文末标识</span>
-              <SlidingTabs activeKey={article.endMark ?? 'horizon'} className="ws-tabs" role="radiogroup" aria-label="文末标识样式">
-                {END_MARK_STYLES.map(item => {
-                  const active = (article.endMark ?? 'horizon') === item.id
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      className={active ? 'is-on' : ''}
-                      title={item.desc}
-                      disabled={pending === 'layout/end-mark'}
-                      onClick={() => { if (!active) void act('layout/end-mark', { id: article.id, style: item.id }) }}
-                    >
-                      {item.name}
-                    </button>
-                  )
-                })}
-              </SlidingTabs>
-            </div>
-            {h2Stats.total > 0 ? (
-              <div className="ws-endmark-picker">
-                <span className="ws-endmark-label">小节副标题</span>
-                <button
-                  type="button"
-                  className="ws-btn ws-subtitles-btn"
-                  disabled={Boolean(article.job) || generatingSubtitles}
-                  title="按各小节正文内容，用 AI 自动生成或更新 ## 后的英文副标题（替代固定的 PART 01）"
-                  onClick={() => void runSectionSubtitles(article, hasDirectModel)}
-                >
-                  <Icon name="spark" size={13} />
-                  {generatingSubtitles
-                    ? '正在生成…'
-                    : h2Stats.withSubtitle === h2Stats.total
-                      ? `重生成英文副标题（${h2Stats.total}）`
-                      : h2Stats.withSubtitle > 0
-                        ? `补全英文副标题（${h2Stats.withSubtitle}/${h2Stats.total}）`
-                        : `生成英文副标题（${h2Stats.total}）`}
-                </button>
-              </div>
-            ) : null}
+      <div className="ws-lp-stage">
+        <div className="ws-layout-article" hidden={previewMode !== 'article'}>
+          <div className="ws-lp-top">
+            {modeSwitch}
+            <span className="ws-lp-hint">贴进公众号后就是这样</span>
           </div>
-        ) : null}
-      </div>
-      <div className="ws-layout-article" hidden={previewMode !== 'article'}>
-        {!enhanced ? <>
-        <BannerBar article={article} />
-        <div className="ws-bannerbar">
-          {typeof article.followCard === 'boolean' ? (
-            <label className="ws-follow-toggle">
-              <span>文末关注卡</span>
-              <input type="checkbox" role="switch" checked={article.followCard} disabled={pending === 'layout/follow-card'}
-                onChange={e => act('layout/follow-card', { id: article.id, enabled: e.target.checked })} />
-              <span className="ws-follow-track" aria-hidden="true" />
-            </label>
-          ) : (
-            <span className="ws-muted">文末关注卡 · 完全退出 DSH（⌘Q）并重新打开后可设置</span>
-          )}
+          {content}
         </div>
-        </> : null}
-        {content}
+        {previewMode === 'feed' ? <FeedCardPreview article={article} brand={brand} mp={mp} lead={modeSwitch} /> : null}
       </div>
-      {previewMode === 'feed' ? <FeedCardPreview article={article} brand={brand} mp={mp} /> : null}
+      <LayoutPanel key={article.id} article={article} frameRef={frame} onLook={onLook} info={info && picked ? { ...info, ...picked } : info} ready={ready && !picked} legacy={legacy} onSelect={onSelect} onApplyColor={onApplyColor} />
     </div>
   )
 }
@@ -1447,7 +1372,7 @@ function FixAll({ article }) {
   const skipped = plan.skipped.twice + plan.skipped.worse + plan.skipped.noise
   return (
     <div className="ws-batch">
-      <button type="button" className="ws-btn is-wide" disabled={Boolean(job)} onClick={() => act('block/fix-all')}>一键处理 {plan.count} 段</button>
+      <button type="button" className="ws-btn is-primary is-wide" disabled={Boolean(job)} onClick={() => act('block/fix-all')}>一键处理 {plan.count} 段</button>
       <p className="ws-muted ws-small">AI 特征先改，疑似 AI 后改{skipped ? `；${skipped} 段不在其中（改过两轮、该退回上一版或在噪声带）` : ''}。</p>
     </div>
   )
@@ -1958,10 +1883,10 @@ function ReviewQueue({ article, target, onJump }) {
   return (
     <section className="ws-review-queue" aria-label="待处理段落">
       <div className="ws-sec-head">
-        <h3>待处理段落 <span>{rows.length}</span></h3>
+        <h3 className="ws-pane-title">待处理</h3>
         <div className="ws-review-nav">
-          <button type="button" className="ws-btn" disabled={current <= 0} onClick={() => onJump(rows[current - 1].block.id)}>上一处</button>
-          <button type="button" className="ws-btn" disabled={current >= rows.length - 1} onClick={() => onJump(rows[current + 1].block.id)}>下一处</button>
+          <button type="button" className="ws-icon-btn" aria-label="上一处" title="上一处" disabled={current <= 0} onClick={() => onJump(rows[current - 1].block.id)}><Icon name="up" /></button>
+          <button type="button" className="ws-icon-btn" aria-label="下一处" title="下一处" disabled={current >= rows.length - 1} onClick={() => onJump(rows[current + 1].block.id)}><Icon name="down" /></button>
         </div>
       </div>
       <div className="ws-review-list">
@@ -1971,8 +1896,8 @@ function ReviewQueue({ article, target, onJump }) {
           const excerpt = block.text.replace(/\s+/g, ' ').trim()
           return (
             <button type="button" key={block.id} className="ws-review-item" aria-current={target === block.id ? 'true' : undefined}
-              onClick={() => onJump(block.id)}>
-              <span className="ws-review-item-head"><strong>第 {number} 段</strong><span className={check.status === 'fixed' ? 'ws-muted' : 'ws-warn'}>{status}</span></span>
+              aria-label={`第 ${number} 段，${status}`} title={`第 ${number} 段，${status}`} onClick={() => onJump(block.id)}>
+              <span className={`ws-review-no ${check.status === 'fixed' ? 'is-retest' : 'is-flag'}`}>第 {number} 段</span>
               <span className="ws-review-excerpt">{excerpt}</span>
             </button>
           )
@@ -2028,7 +1953,7 @@ function ArticleSummaryEditor({ article, busy }) {
   return (
     <div className="ws-summary-box">
       <div className="ws-sec-head">
-        <span className="ws-summary-label">文章摘要</span>
+        <span className="ws-summary-label">摘要</span>
         {editing ? (
           fallbackDigest ? (
             <button type="button" className="ws-link" disabled={saving} onClick={() => setDraft(fallbackDigest)}>从首段截取</button>
@@ -2063,7 +1988,7 @@ function ArticleSummaryEditor({ article, busy }) {
   )
 }
 
-function ArticleInfoPane({ article, imageHostReady }) {
+function ArticleInfoPane({ article, cloudinaryReady }) {
   const busy = Boolean(article.job)
   const hasDirectModel = useStudio(s => Boolean(s.data?.model))
   const pending = useStudio(s => s.pending)
@@ -2082,17 +2007,15 @@ function ArticleInfoPane({ article, imageHostReady }) {
     setState({ dialog: 'reimport', reimportArticleId: article.id })
   }
   return <>
-    <SourceBagCard article={article} imageHostReady={imageHostReady} />
-    <InsightsContextCard article={article} />
     <section className="ws-sec">
       <div className="ws-sec-head">
-        <h2 className="ws-pane-title">当前标题</h2>
+        <h2 className="ws-pane-title">标题</h2>
         {article.title ? <button type="button" className="ws-link" aria-expanded={showTitles} onClick={() => setShowTitles(open => !open)}>
           {showTitles ? '收起候选' : '换标题'}
         </button> : null}
       </div>
       <p className="ws-side-title">{article.title || '还没有标题'}</p>
-      <ArticleSummaryEditor article={article} busy={busy} />
+      {article.title ? <span className="ws-pp-title-count">{article.title.length} 字</span> : null}
       {showTitles || !article.title ? <div className="ws-sec ws-side-candidates">
         <div className="ws-sec-head">
           <h3 className="ws-pane-title">标题候选</h3>
@@ -2110,22 +2033,29 @@ function ArticleInfoPane({ article, imageHostReady }) {
           </button>
         ))}
       </div> : null}
-      {h2Stats.total > 0 ? <div className="ws-sec ws-side-subtitles">
-        <div className="ws-sec-head">
-          <h3 className="ws-pane-title">小节英文副标题</h3>
-          <button type="button" className="ws-link" disabled={busy || generatingSubtitles}
-            onClick={() => void runSectionSubtitles(article, hasDirectModel)}>
-            {generatingSubtitles ? '生成中…' : h2Stats.withSubtitle === h2Stats.total ? '重新生成' : h2Stats.withSubtitle > 0 ? '补全 / 刷新' : 'AI 生成'}
-          </button>
-        </div>
-        <p className="ws-muted ws-small">
-          {generatingSubtitles
-            ? <span className="ws-shimmer">正在按各节正文提炼英文关键词…</span>
-            : h2Stats.withSubtitle === h2Stats.total
-              ? `全部 ${h2Stats.total} 个大标题已带英文副标题（替代默认 PART 编号）。`
-              : `已填 ${h2Stats.withSubtitle}/${h2Stats.total} 个大标题，未填的小节会回退显示 PART 编号。`}
-        </p>
-      </div> : null}
+    </section>
+    <section className="ws-sec">
+      <ArticleSummaryEditor article={article} busy={busy} />
+    </section>
+    {h2Stats.total > 0 ? <section className="ws-sec ws-side-subtitles">
+      <div className="ws-sec-head">
+        <h3 className="ws-pane-title">小节英文副标题</h3>
+        <button type="button" className="ws-link" disabled={busy || generatingSubtitles}
+          onClick={() => void runSectionSubtitles(article, hasDirectModel)}>
+          {generatingSubtitles ? '生成中…' : h2Stats.withSubtitle === h2Stats.total ? '重新生成' : h2Stats.withSubtitle > 0 ? '补全 / 刷新' : 'AI 生成'}
+        </button>
+      </div>
+      <p className="ws-muted ws-small">
+        {generatingSubtitles
+          ? <span className="ws-shimmer">正在按各节正文提炼英文关键词…</span>
+          : h2Stats.withSubtitle === h2Stats.total
+            ? `全部 ${h2Stats.total} 个大标题已带英文副标题（替代默认 PART 编号）。`
+            : `已填 ${h2Stats.withSubtitle}/${h2Stats.total} 个大标题，未填的小节会回退显示 PART 编号。`}
+      </p>
+    </section> : null}
+    <SourceBagCard article={article} cloudinaryReady={cloudinaryReady} />
+    <InsightsContextCard article={article} />
+    <section className="ws-sec">
       <details className="ws-manual">
         <summary>更多操作</summary>
         <button type="button" className="ws-btn" disabled={!article.blocks.length} onClick={copyMarkdown}>复制 Markdown</button>
@@ -2141,24 +2071,25 @@ function PreflightPane({ preflight, unsavedCount, onReviewJump }) {
   if (!preflight) return null
   const { counts, stats, items, ok } = preflight
   const clean = ok && counts.warn === 0 && counts.info === 0
+  const tally = [['阻断', counts.blocking, true], ['提醒', counts.warn], ['提示', counts.info]].filter(([, n]) => n > 0)
   return (
-    <section className="ws-sec ws-preflight" aria-label="发布防踩坑体检">
+    <section className="ws-sec ws-preflight" aria-label="发布体检">
       <div className="ws-sec-head">
-        <h2 className="ws-pane-title">发布防踩坑体检</h2>
-        <span className="ws-preflight-badge">本地即时 · 零成本</span>
+        <h2 className="ws-pane-title">发布体检 · 本地检查</h2>
+        <button type="button" className="ws-link" onClick={() => setState({ dialog: 'settings', settingsPage: 'preflight' })}>提醒词</button>
       </div>
       {unsavedCount > 0 ? (
         <p className="ws-preflight-unsaved ws-small" role="status">有 {unsavedCount} 段未保存，保存后更新体检结果。</p>
       ) : null}
       {clean ? (
-        <p className="ws-preflight-pass"><Icon name="check" size={14} />未发现明显发布风险（标题 {stats.titleChars} 字 · 正文 {stats.chars} 字）</p>
+        <>
+          <p className="ws-preflight-pass"><Icon name="check" size={14} />没发现明显的发布风险</p>
+          <p className="ws-muted ws-small">标题 {stats.titleChars} 字 · 正文 {stats.chars} 字。仅供人工复核，不代表微信审核结论。</p>
+        </>
       ) : (
-        <div className="ws-preflight-summary">
-          {counts.blocking > 0 ? <span className="ws-preflight-pill is-blocking">阻断 {counts.blocking}</span> : null}
-          {counts.warn > 0 ? <span className="ws-preflight-pill is-warn">提醒 {counts.warn}</span> : null}
-          {counts.info > 0 ? <span className="ws-preflight-pill is-info">提示 {counts.info}</span> : null}
-          <span className="ws-muted ws-small">标题 {stats.titleChars} 字 · 正文 {stats.chars} 字</span>
-        </div>
+        <p className="ws-preflight-summary">
+          {tally.map(([label, n, bad], i) => <React.Fragment key={label}>{i ? ' · ' : null}{label} {bad ? <span className="ws-pp-bad">{n}</span> : n}</React.Fragment>)}
+        </p>
       )}
       {items.length ? (
         <div className="ws-preflight-list">
@@ -2180,10 +2111,7 @@ function PreflightPane({ preflight, unsavedCount, onReviewJump }) {
           })}
         </div>
       ) : null}
-      <div className="ws-preflight-foot">
-        <button type="button" className="ws-link" onClick={() => setState({ dialog: 'settings', settingsPage: 'preflight' })}>自定义提醒词</button>
-        <p className="ws-muted ws-small">风险词检查仅供人工复核，不代表微信官方审核结论。</p>
-      </div>
+      {clean ? null : <p className="ws-muted ws-small">风险词检查仅供人工复核，不代表微信官方审核结论。</p>}
     </section>
   )
 }
@@ -2197,6 +2125,10 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
   const metricNote = zhuque.source === 'api'
     ? 'API 分类置信度与 PDF 报告得分含义不同，不直接比较。'
     : `${zhuque.overallDerived ? '总体占比按 PDF 片段计算；' : ''}报告得分是所属片段的分数，不与 API 分类置信度直接比较。`
+  const flagCount = article.blocks.filter(block => block.check?.status === 'flag').length
+  const retestCount = article.blocks.filter(block => block.check?.status === 'fixed').length
+  const verdict = flagCount ? `${flagCount} 段待处理` : retestCount ? `${retestCount} 段待复测` : !zhuque.round ? '还没检测' : '这一轮都通过了'
+  const hasFix = Boolean(article.fixPlan?.count)
   const drop = event => {
     event.preventDefault()
     setOver(false)
@@ -2204,21 +2136,22 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
   }
   return (
     <>
-      <PreflightPane preflight={article.preflight} unsavedCount={unsavedCount} onReviewJump={onReviewJump} />
       <section className="ws-sec ws-quality-ai">
-        <h2 className="ws-pane-title">AI 味检测（朱雀）{zhuque.round ? <span className="ws-round">第 {zhuque.round} 轮</span> : null}</h2>
+        <h2 className="ws-pane-title">AI 味检测 · 朱雀{zhuque.round ? `第 ${zhuque.round} 轮` : ''}</h2>
+        <p className="ws-pp-verdict">{verdict}</p>
+        <FixAll article={article} />
         {ready ? (
-          <button type="button" className="ws-btn is-primary is-wide" disabled={busy || !article.blocks.length} onClick={() => act('zhuque/detect')}>
+          <button type="button" className={`ws-btn is-wide${hasFix ? '' : ' is-primary'}`} disabled={busy || !article.blocks.length} onClick={() => act('zhuque/detect')}>
             <Icon name="scan" />{article.job?.kind === 'report' ? '正在检测…' : zhuque.round ? '再检测一轮' : '一键检测'}
           </button>
-        ) : (
-          <p className="ws-hint">设置朱雀 API Key 后可以一键检测，不用来回复制和下载。<button type="button" className="ws-link" onClick={() => setState({ dialog: 'settings', settingsPage: 'quality' })}>去设置</button></p>
-        )}
+        ) : null}
         {overall?.length ? <p className="ws-overall">{overall.map(([name, value]) => <span key={name}>{name} {value}%</span>)}</p> : null}
         {zhuque.round ? <p className="ws-muted ws-small">{metricNote}</p> : null}
-        <FixAll article={article} />
         <ReviewQueue article={article} target={reviewTarget} onJump={id => onReviewJump(id, true)} />
-        <details className="ws-manual" open={!ready}>
+        {ready ? null : (
+          <p className="ws-muted ws-small">还没设朱雀 API Key，现在要手动上传报告。<button type="button" className="ws-link" onClick={() => setState({ dialog: 'settings', settingsPage: 'quality' })}>去设置</button></p>
+        )}
+        <details className="ws-manual">
           <summary>{ready ? '更多检测方式 · 上传 PDF' : '手动上传报告'}</summary>
           <ol className="ws-steps">
             <li><button type="button" className="ws-btn is-wide" disabled={!article.blocks.length} onClick={copyDetectionText}><Icon name="doc" />复制检测文本</button></li>
@@ -2234,17 +2167,18 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
         </details>
         <p className="ws-muted ws-small">不保证具体分数，结果以朱雀为准。</p>
       </section>
+      <PreflightPane preflight={article.preflight} unsavedCount={unsavedCount} onReviewJump={onReviewJump} />
     </>
   )
 }
 
 const SIDE_TABS = [['article', '文章'], ['images', '配图'], ['quality', '质检']]
 
-function SidePane({ article, tab, onTab, tabId, flagged, retest, ready, reviewTarget, onReviewJump, imageHostReady, unsavedCount }) {
+function SidePane({ article, tab, onTab, tabId, flagged, retest, ready, reviewTarget, onReviewJump, cloudinaryReady, unsavedCount }) {
   const pendingCount = flagged + retest + (article.preflight?.counts?.blocking ?? 0)
   return <aside className="ws-side" aria-label="稿面工具">
     <div className="ws-side-tabs">
-      <SlidingTabs activeKey={tab} className="ws-tabs" role="tablist" aria-label="稿面工具">
+      <SlidingTabs activeKey={tab} className="ws-tabs is-refined" role="tablist" aria-label="稿面工具">
         {SIDE_TABS.map(([id, label], index) => <button key={id} type="button" role="tab" id={tabId + '-' + id}
           aria-controls={tabId + '-panel-' + id} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1}
           className={tab === id ? 'is-on' : ''} onClick={() => onTab(id)} onKeyDown={event => {
@@ -2256,15 +2190,15 @@ function SidePane({ article, tab, onTab, tabId, flagged, retest, ready, reviewTa
             onTab(nextId)
             document.getElementById(tabId + '-' + nextId)?.focus()
           }}>
-          {label}{id === 'quality' && pendingCount ? <span className="ws-side-count">{pendingCount}</span> : null}
+          {label}{id === 'quality' && pendingCount ? <span className="ws-pp-tab-count">{pendingCount}</span> : null}
         </button>)}
       </SlidingTabs>
     </div>
     {SIDE_TABS.map(([id]) => <div key={id} role="tabpanel" id={tabId + '-panel-' + id}
       aria-labelledby={tabId + '-' + id} className={`ws-side-content ${id === 'images' ? 'ws-images-panel' : ''}`} hidden={tab !== id} tabIndex={0}>
-      {id === 'article' ? <ArticleInfoPane article={article} imageHostReady={imageHostReady} /> : id === 'images' ? <>
+      {id === 'article' ? <ArticleInfoPane article={article} cloudinaryReady={cloudinaryReady} /> : id === 'images' ? <>
         <CoverPane article={article} />
-        <InlineDiagramPane article={article} imageHostReady={imageHostReady} onReviewJump={onReviewJump} unsavedCount={unsavedCount} />
+        <InlineDiagramPane article={article} cloudinaryReady={cloudinaryReady} onReviewJump={onReviewJump} unsavedCount={unsavedCount} />
         <SvgCardsPane article={article} reviewTarget={reviewTarget} unsavedCount={unsavedCount} onReviewJump={onReviewJump} />
       </> : <QualityPane article={article} ready={ready} reviewTarget={reviewTarget} onReviewJump={onReviewJump} unsavedCount={unsavedCount} />}
     </div>)}
@@ -2344,25 +2278,6 @@ function Switcher({ data }) {
         </div>
       ) : null}
     </div>
-  )
-}
-
-function Steps({ article, flagged, retest, onQuality }) {
-  const round = article.zhuque?.round ?? 0
-  const steps = [
-    { label: '正文', state: article.blocks.length ? 'done' : article.job?.kind === 'draft' ? 'now' : 'todo' },
-    { label: '标题', state: article.title ? 'done' : 'todo' },
-    { label: '质检', state: !round ? 'todo' : flagged || retest ? 'now' : 'done', extra: !round ? '未检测' : flagged ? `剩 ${flagged} 段` : retest ? `${retest} 段待复测` : null },
-  ]
-  return (
-    <ol className="ws-stepper">
-      {steps.map(step => {
-        const content = <>{step.state === 'done' ? <Icon name="check" size={13} /> : null}{step.label}{step.extra ? <small>{step.extra}</small> : null}</>
-        return <li key={step.label} className={`is-${step.state}`}>
-          {step.label === '质检' ? <button type="button" onClick={onQuality}>{content}</button> : content}
-        </li>
-      })}
-    </ol>
   )
 }
 
@@ -2615,35 +2530,6 @@ function ReimportDialog({ article }) {
         </div>
       </form>
     </div>
-  )
-}
-
-function ModelButton({ data }) {
-  const isAntigravity = getHostKind() === 'antigravity'
-  if (isAntigravity) {
-    const hostBridge = getHostBridge()
-    const canSend = Boolean(hostBridge?.canSendMessage?.())
-    const canHeadless = Boolean(hostBridge?.canRunHeadless?.())
-    const agyModel = hostBridge?.getAgyModel?.() || ''
-    const label = data.model || (!canSend && canHeadless ? (agyModel || 'Antigravity 订阅') : 'Antigravity 对话')
-    const title = data.modelError
-      ? `上次直连调用失败：${data.modelError}`
-      : data.model
-        ? `当前已启用面板直连 API（${data.model}），点击切换或改用 Antigravity 订阅模型`
-        : !canSend && canHeadless
-          ? `当前已检测到本机 agy CLI，全屏自动用 Antigravity 订阅模型后台执行${agyModel ? `（${agyModel}）` : ''}（免 Key，点击切换模型或配置直连 API）`
-          : '当前使用 Antigravity 对话协作模式（零额外 Key，点击可配置面板直连 API）'
-    return (
-      <button type="button" className={`ws-model ${data.modelOk === false ? 'is-warn' : ''}`} title={title} onClick={() => setState({ dialog: 'model' })}>
-        <Icon name="spark" size={13} />{label}
-      </button>
-    )
-  }
-  const title = data.modelError ? `上次调用失败：${data.modelError}` : data.modelPinned ? '插件指定的模型，点击切换' : '跟随 DeepSeek Harness 默认模型，点击切换'
-  return (
-    <button type="button" className={`ws-model ${data.model ? '' : 'is-off'} ${data.modelOk === false ? 'is-warn' : ''}`} title={title} onClick={() => setState({ dialog: 'model' })}>
-      <Icon name="spark" size={13} />{data.model || '选择模型'}
-    </button>
   )
 }
 
@@ -2921,18 +2807,12 @@ function DshModelDialog() {
         </div>
         {!list ? <p className="ws-shimmer">正在读取可用模型…</p> : null}
         {list?.error ? <p className="ws-warn">读取模型列表失败：{list.error}</p> : null}
-        {list?.visionSupport === false ? (
-          <p className="ws-warn ws-small">当前模型不支持识图，做不了「模仿参考图」这类活。要用参考图，请换成带「识图」角标的模型。</p>
-        ) : null}
         {(list?.providers ?? []).map(p => (
           <div className="ws-model-group" key={p.provider}>
             <h3>{p.name}</h3>
             <div className="ws-chips">
               {p.models.map(m => (
-                <button type="button" key={m.id} disabled={busy} className={isOn(p.provider, m.id) ? 'is-on' : ''} aria-pressed={isOn(p.provider, m.id)} onClick={() => pick(p.provider, m.id)}>
-                  {m.name}
-                  {m.supportsImages === true ? <span className="ws-model-badge">识图</span> : null}
-                </button>
+                <button type="button" key={m.id} disabled={busy} className={isOn(p.provider, m.id) ? 'is-on' : ''} aria-pressed={isOn(p.provider, m.id)} onClick={() => pick(p.provider, m.id)}>{m.name}</button>
               ))}
             </div>
           </div>
@@ -3000,6 +2880,56 @@ function AntigravityCollabDialog({ req }) {
           <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
             <button type="button" className="ws-btn" onClick={openDirectConfig}>去配置直连 Key</button>
           </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ManualCopyDialog({ text }) {
+  const area = React.useRef(null)
+  const box = React.useRef(null)
+  const close = () => setState({ manualCopy: null })
+  React.useEffect(() => {
+    const before = document.activeElement
+    area.current?.focus()
+    area.current?.select()
+    const onKey = event => {
+      if (event.key === 'Escape' && !event.isComposing) {
+        event.preventDefault()
+        event.stopPropagation()
+        close()
+      } else if (event.key === 'Tab') {
+        const items = [...(box.current?.querySelectorAll('textarea, button:not(:disabled)') ?? [])]
+        if (!items.length) return
+        const first = items[0]
+        const last = items[items.length - 1]
+        if (!box.current.contains(document.activeElement)) {
+          event.preventDefault()
+          first.focus()
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      if (before?.isConnected) before.focus?.()
+    }
+  }, [])
+  return (
+    <div className="ws-scrim" style={{ zIndex: 90 }} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
+      <div className="ws-dialog" ref={box} role="dialog" aria-modal="true" aria-labelledby="ws-manual-copy-title" style={{ maxWidth: 520 }}>
+        <h2 className="ws-dialog-title" id="ws-manual-copy-title">浏览器没让我写剪贴板，请手动复制</h2>
+        <p className="ws-lp-note">已全选，按 ⌘C / Ctrl+C。</p>
+        <textarea ref={area} className="ws-lp-manual" readOnly value={text} aria-label="待复制的内容" onFocus={e => e.target.select()} />
+        <div className="ws-dialog-foot">
+          <button type="button" className="ws-btn is-primary" onClick={close}>关闭</button>
         </div>
       </div>
     </div>
@@ -3091,7 +3021,7 @@ function SettingsDialog({ onOpenPlugin }) {
   const update = useStudio(s => s.update)
   const settingsPage = useStudio(s => s.settingsPage)
   const [page, setPage] = React.useState(settingsPage ?? 'brand')
-  const [imageHost, setImageHost] = React.useState({})
+  const [cloudinary, setCloudinary] = React.useState({})
   const [brand, setBrand] = React.useState({})
   const [coverProvider, setCoverProvider] = React.useState(null)
   const [coverModels, setCoverModels] = React.useState({})
@@ -3129,18 +3059,11 @@ function SettingsDialog({ onOpenPlugin }) {
   const providerValue = coverProvider ?? settings.coverProvider
   const pMeta = providerMeta(providerValue)
   const portraitConfigured = Boolean((portraitUrl ?? settings.portraitUrl ?? '').trim())
-  // 图床：设置页按当前选中的服务商渲染对应字段
-  const hostView = imageHostView(settings, imageHost.provider)
-  const hostProviders = settings.imageHostProviders ?? []
-  const hostProviderId = hostView.providerId
-  const hostMeta = hostView.meta
-  const hostFields = hostView.fields
-  const hostSecretSet = key => imageHostSecretSet(settings, key)
   const pages = [
     { id: 'brand', group: '账号与形象', title: '公众号品牌', icon: 'doc', description: '设置开头横幅和文末关注卡的品牌文案。' },
     { id: 'persona', group: '账号与形象', title: 'IP 人物形象', icon: 'user', description: '设置封面中出现的人物参考图、性别、服装与外貌补充。', ready: portraitConfigured, readyLabel: portraitConfigured ? '已设参考图' : '随机人物' },
     { id: 'cover', group: '视觉与媒体', title: '生图模型', icon: 'spark', description: pMeta.description, ready: settings[pMeta.keySetField], link: pMeta.link, linkLabel: pMeta.linkLabel },
-    { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: `将飞书图片自动转存到${hostMeta?.label ?? '图床'}，供排版预览使用。`, ready: Boolean(settings.imageHost?.ready), link: hostMeta?.link, linkLabel: hostMeta?.linkLabel },
+    { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '将飞书图片自动转存到 Cloudinary，供排版预览使用。', ready: Boolean(settings.cloudinary?.cloudName && settings.cloudinary?.apiKey && settings.cloudinary?.apiSecretSet), link: 'https://console.cloudinary.com/settings/api-keys', linkLabel: 'Cloudinary API Keys' },
     { id: 'quality', group: '质检与发布', title: '朱雀质检', icon: 'scan', description: '管理检测凭证和需要排除的固定文案。', ready: settings.zhuqueKeySet, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
     { id: 'preflight', group: '质检与发布', title: '发布体检', icon: 'check', description: '配置本地发布防踩坑体检的自定义提醒词（仅提醒，不阻断发布）。' },
     { id: 'mp', group: '质检与发布', title: '公众号凭证', icon: 'key', description: '配置公众号的 AppID 和 AppSecret，用于一键推送排版好的内容到草稿箱。', ready: settings.mp?.appSecretSet, link: 'https://developers.weixin.qq.com/platform', linkLabel: '微信开发者平台' },
@@ -3168,7 +3091,8 @@ function SettingsDialog({ onOpenPlugin }) {
     // 只有改过才提交，避免把读到的旧值（可能是作者示例照片）再写一遍
     if (portraitUrl !== null) out.portraitUrl = portraitUrl
     if (key.trim()) out.zhuqueKey = key.trim()
-    out.imageHost = imageHostPatch(settings, imageHost, imageHost.provider)
+    out.cloudinary = { ...cloudinary }
+    if (out.cloudinary.apiSecret === '') delete out.cloudinary.apiSecret
     out.mp = { ...(mp ?? {}) }
     if (out.mp.appSecret === '') delete out.mp.appSecret
     return out
@@ -3284,7 +3208,7 @@ function SettingsDialog({ onOpenPlugin }) {
                 const showPreview = /^https:\/\//.test(previewUrl) && !portraitPreviewFailed
                 const updatePreview = value => { setPortraitPreview(value); setPortraitPreviewFailed(false) }
                 const personaValue = { ...settings.persona, ...persona }
-                const cloudReady = Boolean(settings.imageHost?.ready)
+                const cloudReady = Boolean(settings.cloudinary?.cloudName && settings.cloudinary?.apiKey && settings.cloudinary?.apiSecretSet)
                 const pick = async file => {
                   if (!file) return
                   if (file.size > 10 * 1024 * 1024) { toast('照片不能超过 10 MB。', true); return }
@@ -3312,7 +3236,7 @@ function SettingsDialog({ onOpenPlugin }) {
                     {showPreview ? <img className="ws-portrait-thumb" src={previewUrl} alt="参考图预览"
                       referrerPolicy="no-referrer" onError={() => setPortraitPreviewFailed(true)} /> : null}
                     {portraitPreviewFailed ? <span className="ws-warn ws-small">这张图打不开，请检查地址是否公网可访问。</span> : null}
-                    <span className="ws-muted ws-small">{cloudReady ? `上传后会转存到你的${hostMeta?.label ?? '图床'}，再点保存生效。` : '上传本地照片需要先在「图片图床」配置图床；也可以直接粘贴图片地址。'}</span>
+                    <span className="ws-muted ws-small">{cloudReady ? '上传后会转存到你的 Cloudinary，再点保存生效。' : '上传本地照片需要先在「图片图床」配置 Cloudinary；也可以直接粘贴图片地址。'}</span>
                   </div>
                   <p className="ws-muted ws-small">建议用清晰的正脸半身照（能看到上衣），选「沿用参考图衣服」即可保留原穿搭；如果只传了头像，下面服装改选「简约纯色上衣」。留空则每次随机生成人物。</p>
                   <label className="ws-field"><span>人物性别</span>
@@ -3340,23 +3264,14 @@ function SettingsDialog({ onOpenPlugin }) {
               })()}
             </fieldset>
             <fieldset className="ws-group ws-settings-fields" hidden={page !== 'storage'}>
-              <label className="ws-field"><span>图床服务</span>
-                <select value={hostProviderId} onChange={e => setImageHost({ ...imageHost, provider: e.target.value })}>
-                  {hostProviders.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-                </select>
-              </label>
-              {hostMeta?.description ? <p className="ws-muted ws-small">{hostMeta.description}</p> : null}
-              {hostFields.map(field => (
-                <label className="ws-field" key={field.key}>
-                  <span>{field.label}{hostSecretSet(field.key) ? <em className="ws-ok">已保存，留空表示不改</em> : null}</span>
-                  <input type={field.secret ? 'password' : 'text'} autoComplete="off" spellCheck={false}
-                    value={imageHost[field.key] ?? settings.imageHost?.[field.key] ?? ''}
-                    placeholder={field.placeholder}
-                    onChange={e => setImageHost({ ...imageHost, [field.key]: e.target.value })} />
-                  {field.help ? <p className="ws-muted ws-small">{field.help}</p> : null}
+              {['cloudName', 'apiKey', 'apiSecret'].map((field, index) => (
+                <label className="ws-field" key={field}><span>{['Cloud Name', 'API Key', 'API Secret'][index]}</span>
+                  <input type={field === 'apiSecret' ? 'password' : 'text'} autoComplete="off" spellCheck={false}
+                    value={cloudinary[field] ?? settings.cloudinary?.[field] ?? ''}
+                    placeholder={field === 'apiSecret' && settings.cloudinary?.apiSecretSet ? '已保存，留空表示不改' : ''}
+                    onChange={e => setCloudinary({ ...cloudinary, [field]: e.target.value })} />
                 </label>
               ))}
-              <p className="ws-muted ws-small">密钥只存在这台电脑上，不会回传给页面。对象存储的 Bucket 需要设为「公有读私有写」，正文里的图片才能被读者看到。</p>
             </fieldset>
 
             <fieldset className="ws-group ws-settings-fields" hidden={page !== 'quality'}>
@@ -3505,25 +3420,12 @@ const MODULES = [
   { id: 'skills', label: '技能', icon: 'skills' },
 ]
 
-const SKILL_INFO = {
-  writer: { name: '写作', use: '写正文、对话改稿' },
-  headline: { name: '标题', use: '出标题候选和摘要' },
-  humanizer: { name: '去 AI 味', use: '改写朱雀标红的段落' },
-  zhuque: { name: '朱雀流程', use: '按报告逐段改，什么时候停手' },
-  banner: { name: '开头横幅', use: '按文章写横幅规格' },
-  cover: { name: '封面生成', use: '按文章和所选风格填写封面提示词。内置 7 套风格模板与禁用词表在内置技能目录；自定义封面风格可在上方卡片或封面选择弹窗中新建管理。' },
-  'inline-diagram': { name: '正文插图', use: '识别插图位置，从技能目录动态读取全部风格。可在覆盖目录中增加或覆盖风格文件。' },
-  'wechat-svg-cards': { name: '公众号动画卡片', use: '按段落生成概念、步骤、对比、数据与演示卡，使用同一排版引擎导出 SMIL 动画。' },
-  'repurpose-thread': { name: '一稿多发 · 串推', use: '从母稿挑选并压缩核心观点，生成即刻动态串或 X 串推。' },
-  'repurpose-xhs': { name: '一稿多发 · 小红书', use: '把母稿拆解为 5～8 页高密度小红书卡片及标题、正文与标签。' },
-}
-
 function Rail({ module }) {
   const update = useStudio(s => s.update)
   const { containerRef, hasThumb, thumbProps } = useSlidingIndicator(module, { selector: 'button.is-on' })
   const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod|darwin/i.test(String(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || ''))
   return (
-    <nav ref={containerRef} className={`ws-rail ws-seg-host${hasThumb ? ' has-thumb' : ''}`} aria-label="模块">
+    <nav ref={containerRef} className={`ws-rail ws-seg-host${hasThumb ? ' has-thumb' : ''}`} aria-label="模块" data-window-drag="">
       <span {...thumbProps} className={`${thumbProps.className} ws-rail-thumb`} />
       {MODULES.map(item => (
         <button type="button" key={item.id} className={module === item.id ? 'is-on' : ''} aria-current={module === item.id ? 'page' : undefined} onClick={() => setState({ module: item.id, ...(item.id === 'paper' ? { paperHome: true } : {}) })}>
@@ -3559,49 +3461,6 @@ function SoonView({ item }) {
       <ul>{item.points.map(point => <li key={point}>{point}</li>)}</ul>
       <button type="button" className="ws-btn" onClick={() => setState({ module: 'paper' })}>回到稿面</button>
     </div>
-  )
-}
-
-function SkillsView() {
-  const skills = useStudio(s => s.skills)
-  React.useEffect(() => { loadSkills(); void loadStyleProfile() }, [])
-  if (!skills) return <div className="ws-center"><span className="ws-shimmer">正在读取…</span></div>
-  if (skills.error) return <div className="ws-center"><p className="ws-muted">读取失败：{skills.error}</p></div>
-  return (
-    <main className="ws-page">
-      <div className="ws-dh-shell ws-skills">
-        <header className="ws-dh-masthead">
-          <div className="ws-dh-masthead-left">
-            <span className="ws-dh-kicker">WRITING SKILLS · 技能与风格</span>
-            <div className="ws-dh-title-row">
-              <h1>技能</h1>
-              <p className="ws-dh-dateline"><span><b>{skills.skills.length}</b> 项技能</span></p>
-            </div>
-          </div>
-        </header>
-        <WritingStyleCard />
-        <CustomCoverStyleCard />
-        <CustomInlineStyleCard />
-        <p className="ws-page-lead">这里显示插件当前使用的技能。写作、标题、去 AI 味、朱雀流程、开头横幅和一稿多发可以通过下方目录覆盖。封面和正文插图使用目录式技能；正文插图支持在覆盖目录中增加或覆盖风格。</p>
-        <div className="ws-skill-list">
-          {skills.skills.map(item => (
-            <div className="ws-skill" key={item.name}>
-              <div className="ws-skill-head">
-                <strong>{SKILL_INFO[item.name]?.name ?? item.name}</strong>
-                <span className={`ws-skill-src ${item.source === 'user' ? 'is-user' : ''}`}>{item.source === 'user' ? '你的版本' : item.source === 'missing' ? '缺失' : '内置'}</span>
-              </div>
-              <p className="ws-muted">{SKILL_INFO[item.name]?.use}</p>
-              <code>{item.displayPath ?? `${item.name}.md`}{item.chars ? ` · ${Math.round(item.chars / 1000)}K` : ''}</code>
-            </div>
-          ))}
-        </div>
-        <div className="ws-skill-dir">
-          <span>覆盖目录</span>
-          <code>{skills.dir}</code>
-          <button type="button" className="ws-link" onClick={() => navigator.clipboard?.writeText(skills.dir)}>复制路径</button>
-        </div>
-      </div>
-    </main>
   )
 }
 
@@ -3798,6 +3657,7 @@ function PaperModule({ data }) {
   const view = useStudio(s => s.view)
   const chatOpen = useStudio(s => s.chatOpen)
   const deriveDrafts = useStudio(s => s.deriveDrafts)
+  const editing = useStudio(s => s.editing)
   useStudio(s => s.draftVersion)
   const [review, setReview] = React.useState(null)
   const [reviewPulse, setReviewPulse] = React.useState(null)
@@ -3811,6 +3671,7 @@ function PaperModule({ data }) {
   const [searchIdx, setSearchIdx] = React.useState(0)
   const sideTabId = React.useId()
   const article = data.current
+  const chars = data.articles.find(item => item.id === article.id)?.chars
   React.useEffect(() => () => clearTimeout(pulseTimer.current), [])
   React.useEffect(() => {
     setSearchOpen(false)
@@ -3876,6 +3737,34 @@ function PaperModule({ data }) {
     if (focus) row?.querySelector('.ws-block, .ws-edit')?.focus({ preventScroll: true })
     row?.scrollIntoView({ block: 'center', behavior: scrollBehavior() })
   }
+  const status = paperStatus(article)
+  const openStatus = () => {
+    if (status.action === 'quality') return openQuality()
+    if (status.action === 'article') {
+      if (view !== 'paper') openArticleView(article, 'paper')
+      selectSideTab('article')
+      requestAnimationFrame(() => document.getElementById(sideTabId + '-article')?.focus())
+      return
+    }
+    const id = nextFlaggedId(article.blocks, reviewTarget ?? editing ?? lastParagraph(article.id))
+    if (!id) return
+    if (view === 'paper') return jumpToReview(id, true)
+    // 稿纸要等切回稿面后的下一帧才渲染，段落 DOM 才找得到。
+    openArticleView(article, 'paper')
+    requestAnimationFrame(() => jumpToReview(id, true))
+  }
+  const hostBridge = getHostBridge()
+  const model = modelLabel(data, {
+    kind: getHostKind(),
+    canSend: Boolean(hostBridge?.canSendMessage?.()),
+    canHeadless: Boolean(hostBridge?.canRunHeadless?.()),
+    agyModel: hostBridge?.getAgyModel?.() || '',
+  })
+  const moreItems = [
+    ...(article.canUndo ? [{ label: '改稿对比', disabled: Boolean(article.job), onSelect: () => setState({ dialog: 'revisions' }) }] : []),
+    { label: `改稿模型 · ${model.label}`, onSelect: () => setState({ dialog: 'model' }) },
+    { label: '设置', onSelect: () => setState({ dialog: 'settings' }) },
+  ]
   const stepSearch = delta => {
     if (!searchMatches.length) return
     const next = (searchIdx + delta + searchMatches.length) % searchMatches.length
@@ -3888,24 +3777,24 @@ function PaperModule({ data }) {
     <>
       <header className="ws-top" data-window-drag="">
         <nav className="ws-crumb" aria-label="当前位置"><button type="button" className="ws-link" onClick={() => setState({ paperHome: true })}>稿面</button><span aria-hidden="true">/</span><Switcher data={data} /></nav>
-        <Steps article={article} flagged={flagged} retest={retest} onQuality={openQuality} />
-        {view === 'paper' && article.blocks.length ? <PaperNavigation key={`navigation:${article.id}`} article={article} target={reviewTarget} onJump={jumpToReview} /> : null}
+        {status ? <button type="button" className="ws-pp-status" aria-label={status.label} onClick={openStatus}><i className={`ws-pp-dot is-${status.tone}`} aria-hidden="true" />{status.text}</button> : null}
+        {view === 'paper' && article.blocks.length ? <ResumeButton key={`resume:${article.id}`} article={article} onJump={jumpToReview} /> : null}
         <UnsavedParagraphs key={`unsaved:${article.id}`} article={article} />
         <span className="ws-grow" />
-        <SlidingTabs activeKey={view} className="ws-tabs" role="tablist" aria-label="视图">
+        <SlidingTabs activeKey={view} className="ws-tabs is-refined" role="tablist" aria-label="视图">
           <button type="button" role="tab" aria-selected={view === 'paper'} className={view === 'paper' ? 'is-on' : ''} onClick={() => openArticleView(article, 'paper')}>稿面</button>
           <button type="button" role="tab" aria-selected={view === 'layout'} className={view === 'layout' ? 'is-on' : ''} onClick={() => openArticleView(article, 'layout')}>排版预览</button>
           <button type="button" role="tab" aria-selected={view === 'derive'} className={view === 'derive' ? 'is-on' : ''} onClick={() => setState({ view: 'derive', editing: null })}>一稿多发{hasUnsavedDeriveDrafts(article.id, deriveDrafts) ? <i className="ws-derive-tab-dot" aria-label="有未保存修改" /> : null}</button>
         </SlidingTabs>
+        {view === 'paper' && article.blocks.length ? <PaperOutline key={`outline:${article.id}`} article={article} onJump={jumpToReview} /> : null}
         {view === 'paper' && article.blocks.length ? (
           <button type="button" className="ws-icon-btn" aria-label="文内查找与替换" title="文内查找与替换（⌘ / Ctrl + F）" aria-pressed={searchOpen}
             onClick={() => setSearchOpen(open => !open)}><Icon name="search" /></button>
         ) : null}
-        {article.canUndo ? <button type="button" className="ws-btn" disabled={Boolean(article.job)} onClick={() => setState({ dialog: 'revisions' })}>改稿对比</button> : null}
         {article.canUndo ? <button type="button" className="ws-icon-btn" aria-label="撤销上一步" title="撤销上一步" disabled={Boolean(article.job)} onClick={() => act('undo')}><Icon name="undo" /></button> : null}
-        <button type="button" className="ws-icon-btn" aria-label={chatOpen ? '收起改稿对话' : '打开改稿对话'} aria-pressed={chatOpen} onClick={() => setState({ chatOpen: !chatOpen })}><Icon name="chat" /></button>
-        <ModelButton data={data} />
-        <button type="button" className="ws-icon-btn" aria-label="设置" title="设置" onClick={() => setState({ dialog: 'settings' })}><Icon name="gear" /></button>
+        <button type="button" className="ws-icon-btn" aria-label={chatOpen ? '收起改稿对话' : '打开改稿对话'} title={chatOpen ? '收起改稿对话' : '打开改稿对话'} aria-pressed={chatOpen} onClick={() => setState({ chatOpen: !chatOpen })}><Icon name="chat" /></button>
+        {model.warn ? <button type="button" className="ws-pp-warn" title={model.title} onClick={() => setState({ dialog: 'model' })}>{model.warnText}</button> : null}
+        <MoreMenu label="稿面更多操作" items={moreItems} />
       </header>
       {article.imageImport?.error ? (
         <div className="ws-banner is-error" role="status">
@@ -3954,9 +3843,9 @@ function PaperModule({ data }) {
           ) : null}
           {view === 'layout' ? <LayoutView article={article} brand={data.brand} mp={data.mp} />
             : view === 'derive' ? <DeriveView article={article} brand={data.brand} />
-              : <Paper article={article} reviewTarget={reviewTarget} reviewPulse={reviewPulse} searchMatchedIds={searchMatchedIds} />}
+              : <Paper article={article} chars={chars} reviewTarget={reviewTarget} reviewPulse={reviewPulse} searchMatchedIds={searchMatchedIds} />}
         </main>
-        {view === 'paper' ? <SidePane key={article.id} article={article} tab={sideTab} onTab={selectSideTab} tabId={sideTabId} flagged={flagged} retest={retest} ready={data.zhuqueReady} reviewTarget={reviewTarget} onReviewJump={jumpToReview} imageHostReady={data.imageHostReady} unsavedCount={unsavedParagraphCount(article)} /> : null}
+        {view === 'paper' ? <SidePane key={article.id} article={article} tab={sideTab} onTab={selectSideTab} tabId={sideTabId} flagged={flagged} retest={retest} ready={data.zhuqueReady} reviewTarget={reviewTarget} onReviewJump={jumpToReview} cloudinaryReady={data.cloudinaryReady} unsavedCount={unsavedParagraphCount(article)} /> : null}
       </div>
     </>
   )
@@ -3966,86 +3855,42 @@ const shortScheduleDate = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
 })
 
-const mastheadWeekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'short' })
-
 function formatShortDate(value) {
   if (!value) return ''
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? '' : shortScheduleDate.format(date)
 }
 
-function formatMastheadDateline(now = new Date()) {
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const d = String(now.getDate()).padStart(2, '0')
-  return `${y}.${m}.${d} · ${mastheadWeekday.format(now)}`
-}
-
-function DraftArtwork({ draft }) {
-  const [failed, setFailed] = React.useState(false)
-  const issueNo = draft.issueNo ?? '01'
-  const stamp = draft.archivedAt ? '已归档'
-    : draft.publishedAt ? '已发表'
-      : (draft.review ?? 0) > 0 ? '改稿打磨中'
-        : '待配封面'
-  const tone = draft.archivedAt ? 'is-archived'
-    : (draft.review ?? 0) > 0 ? 'is-review'
-      : 'is-pending'
+/** 发车就绪度圆环：按 done/total 画弧，全部完成时整圆实心；label 为真时中间写 done/total 并带读屏标签，否则只是装饰。 */
+function ReadyRing({ done = 0, total = 0, size = 18, label = false }) {
+  const p = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0
   return (
-    <div className="ws-draft-art">
-      {draft.coverId && !failed ? (
-        <img src={apiUrl(`cover/image?${new URLSearchParams({ id: draft.id, asset: draft.coverId })}`)}
-          alt="" loading="lazy" onError={() => setFailed(true)} />
-      ) : (
-        <div className={`ws-draft-typo ${tone}`} aria-hidden="true">
-          <div className="ws-draft-typo-top">
-            <span>{draft.archivedAt ? 'ARCHIVED' : 'DRAFT'} · NO.{issueNo}</span>
-            <span>约 {readMinutes(draft.chars)} MIN</span>
-          </div>
-          <div className="ws-draft-typo-mid">
-            <span className="ws-draft-typo-num">{issueNo}</span>
-            <span className="ws-draft-typo-stamp">{stamp}</span>
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function DraftStatusBadge({ draft }) {
-  if (draft.archivedAt) return <span className="ws-dh-badge is-muted">已归档</span>
-  if (draft.publishedAt) return <span className="ws-dh-badge is-ready">已发表</span>
-  if ((draft.review ?? 0) > 0) return <span className="ws-dh-badge is-review">{draft.review} 段待检查</span>
-  if (draft.scheduledFor) return <span className="ws-dh-badge is-sched">排期 · {formatShortDate(draft.scheduledFor)}</span>
-  if (isDraftReady(draft)) return <span className="ws-dh-badge is-ready">已就绪</span>
-  const items = draft.readiness?.items
-  if (!items?.length) return null
-  return (
-    <span className="ws-dh-dots" title={`发车就绪度 ${draft.readiness.done}/${draft.readiness.total}`}>
-      {items.map(item => <i key={item.id} className={`ws-dh-dot ${item.done ? 'is-done' : ''}`} title={item.label} />)}
+    <span className={`ws-home-ring${label ? '' : ' is-small'}${p === 100 ? ' is-full' : ''}`}
+      {...(label ? { role: 'img', 'aria-label': `发车就绪 ${done}/${total}` } : { 'aria-hidden': 'true' })}
+      style={{ '--p': p, width: size, height: size }}>
+      <span>{label ? <>{done}<small>/{total}</small></> : null}</span>
     </span>
   )
 }
 
-const DRAFT_HOME_TABS = [
-  ['all', '全部稿件'],
-  ['review', '待质检'],
-  ['ready', '已就绪'],
-  ['archived', '已归档'],
-]
-
 function DraftHome({ data }) {
   const [query, setQuery] = React.useState('')
-  const [filter, setFilter] = React.useState('all')
+  const [tab, setTab] = React.useState('active')
+  const [openMonths, setOpenMonths] = React.useState({})
+  const [olderOpen, setOlderOpen] = React.useState(null)
+  const [openFamilies, setOpenFamilies] = React.useState({})
   const [deleteTarget, setDeleteTarget] = React.useState(null)
   const pending = useStudio(s => s.pending)
+  const now = useMinuteNow()
   const deleting = pending === 'articles/delete'
   const { mounted: deleteMounted, closing: deleteClosing, value: activeDeleteTarget } = usePresenceValue(deleteTarget)
-  const { stats, filterCounts, nextScheduled, featured, items: matches, hasQuery } = React.useMemo(
-    () => summarizeDraftHome(data.articles, { currentId: data.current?.id, filter, query }),
-    [data.articles, data.current?.id, filter, query],
+  // 阅读数始终按全时段，取不到就不显示。
+  const reads = useAllTimeReads()
+  const home = React.useMemo(
+    () => buildDraftHome(data.articles, { currentId: data.current?.id, tab, query, reads, now }),
+    [data.articles, data.current?.id, tab, query, reads, now],
   )
-  const showArchived = filter === 'archived'
+  const { featured } = home
   React.useEffect(() => {
     if (!deleteTarget) return
     const latest = data.articles.find(item => item.id === deleteTarget.id)
@@ -4069,7 +3914,7 @@ function DraftHome({ data }) {
     if (pending) return
     const restore = Boolean(draft.archivedAt)
     if (await act(restore ? 'articles/restore' : 'articles/archive', { id: draft.id })) {
-      toast(restore ? '已恢复到全部稿件' : '已归档，可在「已归档」中恢复或删除')
+      toast(restore ? '已恢复' : '已归档，可在「已归档」中恢复或删除')
     }
   }
   const duplicate = async draft => {
@@ -4105,146 +3950,93 @@ function DraftHome({ data }) {
     const date = new Date(draft.updatedAt)
     return Number.isNaN(date.getTime()) ? '' : draftDate.format(date)
   }
-  const emptyText = hasQuery
+  const emptyText = home.hasQuery
     ? '没有找到匹配的稿件。'
-    : filter === 'archived'
-      ? '还没有归档稿件。'
-      : filter === 'review'
-        ? '目前没有待质检处理的稿件。'
-        : filter === 'ready'
-          ? '还没有 5 项全就绪的待发稿件。'
-          : '还没有在写的稿件。可以新建文章，或从「已归档」恢复旧稿。'
+    : tab === 'published'
+      ? '还没有发布过的稿件。在排期里把稿件标记为已发，它就会出现在这里。'
+      : tab === 'archived'
+        ? '还没有归档稿件。'
+        : '还没有在写的稿件。可以新建文章，或从「已归档」恢复旧稿。'
+  // 有搜索词时全部展开；否则用户切换过的按切换结果，其余只展开第一个月。
+  const monthOpen = (id, index) => home.hasQuery || (id in openMonths ? openMonths[id] : index === 0)
+  const rowActions = draft => (
+    <span className="ws-home-row-actions">
+      <button type="button" disabled={Boolean(pending)} onClick={() => duplicate(draft)} aria-label={`创建副本：${draft.title}`}>创建副本</button>
+      <button type="button" disabled={Boolean(pending)} onClick={() => move(draft)}
+        aria-label={`${draft.archivedAt ? '恢复' : '归档'}：${draft.title}`}>{draft.archivedAt ? '恢复' : '归档'}</button>
+      {canDeleteDraft(draft) ? (
+        <button type="button" className="is-danger" disabled={Boolean(pending)} onClick={() => setDeleteTarget(draft)}
+          aria-label={`删除：${draft.title}`}>删除</button>
+      ) : null}
+    </span>
+  )
+  const activeRow = ({ draft, status }, toggle = null) => (
+    <li className="ws-home-row ws-calm-row" key={draft.id}>
+      <button type="button" className="ws-home-open" disabled={Boolean(pending)} onClick={() => open(draft)}>
+        <ReadyRing done={draft.readiness?.done ?? 0} total={draft.readiness?.total ?? 0} size={18} />
+        <span className="ws-home-title">{draft.title}</span>
+        <span className="ws-home-meta">
+          <span className={`ws-home-status is-${status.tone}`}>
+            {status.tone !== 'none' ? <i className={`ws-home-dot is-${status.tone}`} aria-hidden="true" /> : null}{status.text}
+          </span>
+          <span className="ws-home-when">{formatShortDate(draft.updatedAt)}</span>
+        </span>
+      </button>
+      {toggle}
+      {rowActions(draft)}
+    </li>
+  )
+  const ready = featured?.readiness
   return (
     <main className="ws-draft-home">
-      <div className="ws-dh-shell">
-        <header className="ws-dh-masthead">
-          <div className="ws-dh-masthead-left">
-            <span className="ws-dh-kicker">EDITORIAL DESK · 公众号成稿台</span>
-            <div className="ws-dh-title-row">
-              <h1>稿面</h1>
-              <p className="ws-dh-dateline">
-                <b>VOL.<AnimatedNumber value={stats.activeCount} format={v => String(Math.round(v)).padStart(2, '0')} /></b>
-                <span aria-hidden="true">/</span>
-                <span>{formatMastheadDateline()}</span>
-              </p>
-            </div>
-          </div>
-          <div className="ws-draft-home-tools">
+      <div className="ws-home">
+        <header className="ws-home-bar" data-window-drag="">
+          <div className="ws-pagehead"><b>稿面</b><span>{prepDateline(now)}</span></div>
+          <div className="ws-home-tools">
             <label className="ws-dh-search">
               <Icon name="search" size={14} />
-              <input type="search" aria-label="搜索稿件标题" placeholder="搜索稿件标题…" value={query} onChange={e => setQuery(e.target.value)} />
+              <input type="search" aria-label="搜索稿件标题" placeholder="搜索稿件" value={query} onChange={e => setQuery(e.target.value)} />
             </label>
             <button type="button" className="ws-btn is-primary" onClick={() => setState({ dialog: 'new' })}><Icon name="plus" />新建文章</button>
           </div>
         </header>
 
-        {filter === 'all' && !hasQuery && featured ? (
-          <section className="ws-dh-top" aria-label="头版稿件与创作概览">
-            <article className="ws-dh-hero">
-              <div className="ws-dh-hero-copy">
-                <div className="ws-dh-hero-eyebrow">
-                  <span className="ws-dh-issue-tag">ISSUE NO.{featured.issueNo}</span>
-                  <span>{featured.id === data.current?.id ? '上次打开' : '最近编辑'} · {featured.lastView === 'layout' ? '停在排版预览' : '停在稿面改稿'}</span>
-                  {featured.scheduledFor && !featured.publishedAt ? <span>· 排期 {formatShortDate(featured.scheduledFor)}</span> : null}
-                </div>
-                <h2>{featured.title}</h2>
-                <p className="ws-dh-hero-meta">
-                  {[edited(featured), `${featured.chars.toLocaleString()} 字（约 ${readMinutes(featured.chars)} 分钟阅读）`].filter(Boolean).join(' · ')}
-                </p>
-                {featured.readiness?.items?.length ? (
-                  <div className="ws-dh-ready-pills" aria-label={`发车就绪度 ${featured.readiness.done}/${featured.readiness.total}`}>
-                    {featured.readiness.items.map(step => (
-                      <span key={step.id} className={`ws-dh-ready-pill ${step.done ? 'is-done' : ''}`}>
-                        <i aria-hidden="true" />{step.label}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-                <div className="ws-dh-hero-actions">
-                  <button type="button" className="ws-btn is-primary" disabled={Boolean(pending)} onClick={() => open(featured)}>
-                    {featured.lastView === 'layout' ? '继续排版' : '继续改稿'} <span aria-hidden="true">→</span>
-                  </button>
-                  <button type="button" className="ws-btn" disabled={Boolean(pending)}
-                    onClick={() => open(featured, featured.lastView === 'layout' ? 'paper' : 'layout')}>
-                    {featured.lastView === 'layout' ? '回到稿面改稿' : '打开排版预览'}
-                  </button>
-                </div>
-              </div>
-              <div className="ws-dh-hero-art">
-                <DraftArtwork key={featured.coverId || featured.id} draft={featured} />
-              </div>
-            </article>
+        {!home.hasQuery ? <TodayStrip data={data} /> : null}
 
-            <aside className="ws-dh-stats" aria-label="创作概览">
-              <div className="ws-dh-stats-head">
-                <span>创作概览</span>
-                <span className={`ws-dh-stats-note ${stats.readyCount > 0 ? 'is-ok' : ''}`}>
-                  {stats.readyCount > 0 ? `${stats.readyCount} 篇可发车` : '打磨中'}
-                </span>
-              </div>
-              <div className="ws-dh-kpi-grid">
-                <button type="button" className="ws-dh-kpi" onClick={() => setFilter('all')}>
-                  <b><AnimatedNumber value={stats.activeCount} /></b>
-                  <span>在写稿件</span>
+        {!home.hasQuery && featured ? (
+          <section className="ws-home-continue" aria-label="继续写">
+            <div className="ws-home-continue-copy">
+              <span className="ws-home-continue-meta">继续写{edited(featured) ? ` · ${edited(featured)} 改过` : ''}</span>
+              <h2>{featured.title}</h2>
+              <span className="ws-home-continue-sub">{(featured.chars ?? 0).toLocaleString()} 字 · 约 {readMinutes(featured.chars)} 分钟读完</span>
+              <div className="ws-home-continue-actions">
+                <button type="button" className="ws-btn is-primary" disabled={Boolean(pending)} onClick={() => open(featured)}>
+                  {featured.lastView === 'layout' ? '继续排版' : '继续改稿'} <span aria-hidden="true">→</span>
                 </button>
-                <button type="button" className="ws-dh-kpi is-ok" onClick={() => setFilter('ready')}>
-                  <b><AnimatedNumber value={stats.readyCount} /></b>
-                  <span>已就绪可发</span>
-                </button>
-                <button type="button" className="ws-dh-kpi is-warn" onClick={() => setFilter('review')}>
-                  <b><AnimatedNumber value={stats.reviewCount} /></b>
-                  <span>待处理质检</span>
-                </button>
-                <button type="button" className="ws-dh-kpi is-accent" onClick={() => setState({ module: 'schedule' })}>
-                  <b><AnimatedNumber value={stats.scheduledCount} /></b>
-                  <span>已排期</span>
+                <button type="button" className="ws-btn" disabled={Boolean(pending)}
+                  onClick={() => open(featured, featured.lastView === 'layout' ? 'paper' : 'layout')}>
+                  {featured.lastView === 'layout' ? '回到稿面改稿' : '打开排版预览'}
                 </button>
               </div>
-              <div className="ws-dh-upnext">
-                <div className="ws-dh-upnext-head">
-                  <small className={nextScheduled?.overdue ? 'is-overdue' : ''}>
-                    {nextScheduled
-                      ? `${nextScheduled.overdue ? '已过点待确认' : '下一班排期'} · ${formatShortDate(nextScheduled.draft.scheduledFor)}`
-                      : '下一班排期发车'}
-                  </small>
-                  {nextScheduled ? (
-                    <button type="button" className="ws-dh-upnext-link" disabled={Boolean(pending)} onClick={() => open(nextScheduled.draft)}>
-                      打开 →
-                    </button>
-                  ) : (
-                    <button type="button" className="ws-dh-upnext-link" onClick={() => setState({ module: 'schedule' })}>
-                      去排期 →
-                    </button>
-                  )}
-                </div>
-                {nextScheduled ? (
-                  <button type="button" className="ws-dh-upnext-title" title={nextScheduled.draft.title} disabled={Boolean(pending)} onClick={() => open(nextScheduled.draft)}>
-                    {nextScheduled.draft.title}
-                  </button>
-                ) : (
-                  <p className="ws-dh-upnext-empty ws-muted">暂无排期稿件</p>
-                )}
+            </div>
+            {ready?.total > 0 ? (
+              <div className="ws-home-continue-ready">
+                <ReadyRing done={ready.done} total={ready.total} size={76} label />
+                <div><strong>发车就绪</strong><span>{readinessHint(featured)}</span></div>
               </div>
-            </aside>
+            ) : null}
           </section>
         ) : null}
 
-        {filter === 'all' && !hasQuery ? <TodayStrip data={data} /> : null}
-
-        <section className="ws-draft-shelf" aria-label={DRAFT_HOME_TABS.find(([id]) => id === filter)?.[1] ?? '全部稿件'}>
-          <div className="ws-dh-shelf-head">
-            <SlidingTabs activeKey={filter} mode="underline" underlineOffset={9} thumbClassName="ws-dh-tab-ink" className="ws-dh-tabs" role="tablist" aria-label="稿件分类">
-              {DRAFT_HOME_TABS.map(([id, label]) => (
-                <button key={id} type="button" role="tab" aria-selected={filter === id} className={`ws-dh-tab ${filter === id ? 'is-on' : ''}`}
-                  onClick={() => setFilter(id)}>
-                  {label}<span>{filterCounts[id]}</span>
-                </button>
-              ))}
-            </SlidingTabs>
-            <span className="ws-muted ws-small">
-              {hasQuery ? `找到 ${matches.length} 篇` : showArchived ? '按归档时间排序 · 悬浮卡片可复制、恢复或删除' : '按最近编辑排序 · 悬浮卡片可复制或归档'}
-            </span>
-          </div>
+        <section className="ws-home-shelf" aria-label={HOME_TABS.find(([id]) => id === tab)?.[1]}>
+          <SlidingTabs activeKey={tab} mode="underline" underlineOffset={-1} thumbClassName="ws-home-tab-ink" className="ws-home-tabs" role="tablist" aria-label="稿件分类">
+            {HOME_TABS.map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} className={`ws-home-tab${tab === id ? ' is-on' : ''}`}
+                onClick={() => setTab(id)}>
+                {label}<span>{home.counts[id]}</span>
+              </button>
+            ))}
+          </SlidingTabs>
           {data.pendingAssetCleanupCount > 0 ? (
             <div className="ws-dh-cleanup-banner" role="status">
               <span>有 {data.pendingAssetCleanupCount} 个已删稿件的附件文件此前未能清理，可检查权限后重试。</span>
@@ -4253,36 +4045,91 @@ function DraftHome({ data }) {
               </button>
             </div>
           ) : null}
-          {matches.length ? (
-            <div key={filter} className="ws-draft-grid ws-view-enter">
-              {matches.map(draft => (
-                <article className="ws-draft-card" key={draft.id}>
-                  <div className="ws-draft-card-actions">
-                    <button type="button" className="ws-dh-action-chip" disabled={Boolean(pending)} onClick={() => duplicate(draft)}
-                      aria-label={`创建副本：${draft.title}`}>创建副本</button>
-                    <button type="button" className="ws-dh-action-chip" disabled={Boolean(pending)} onClick={() => move(draft)}
-                      aria-label={`${showArchived ? '恢复' : '归档'}：${draft.title}`}>{showArchived ? '恢复稿件' : '归档'}</button>
-                    {showArchived && canDeleteDraft(draft) ? (
-                      <button type="button" className="ws-dh-action-chip is-danger" disabled={Boolean(pending)} onClick={() => setDeleteTarget(draft)}
-                        aria-label={`删除：${draft.title}`}>删除</button>
-                    ) : null}
+          {tab === 'active' ? home.groups.map(group => {
+            // 「更早的草稿」和同名簇：有搜索词时全部展开且点击不改记忆；否则用户切换过的按切换结果
+            const groupOpen = !group.collapsible || home.hasQuery || (olderOpen ?? group.defaultOpen)
+            return (
+              <div className="ws-home-group" key={group.id}>
+                {group.collapsible ? (
+                  <button type="button" className="ws-home-month-head ws-home-fold-head ws-calm-row" aria-expanded={groupOpen}
+                    onClick={() => { if (!home.hasQuery) setOlderOpen(!groupOpen) }}>
+                    <span><strong>{group.label}</strong><span>{group.draftCount} 篇</span></span>
+                    <Icon name="down" size={16} />
+                  </button>
+                ) : <span className="ws-home-group-label">{group.label} · {group.draftCount}</span>}
+                {groupOpen ? (
+                  <ul className="ws-home-list">
+                    {group.rows.map(row => {
+                      const familyOpen = home.hasQuery || Boolean(openFamilies[row.familyKey])
+                      return (
+                        <React.Fragment key={row.draft.id}>
+                          {activeRow(row, row.copies.length ? (
+                            <button type="button" className="ws-home-copies-toggle" aria-expanded={familyOpen}
+                              aria-label={`另有 ${row.copies.length} 篇同名稿：${row.draft.title}`}
+                              onClick={() => { if (!home.hasQuery) setOpenFamilies(prev => ({ ...prev, [row.familyKey]: !familyOpen })) }}>
+                              <span className="ws-home-copies-word">另有 </span>{row.copies.length} 篇<Icon name="down" size={14} />
+                            </button>
+                          ) : null)}
+                          {row.copies.length && familyOpen ? (
+                            <li className="ws-home-copies-item">
+                              <ul className="ws-home-list ws-home-copies">{row.copies.map(copy => activeRow(copy))}</ul>
+                            </li>
+                          ) : null}
+                        </React.Fragment>
+                      )
+                    })}
+                  </ul>
+                ) : null}
+              </div>
+            )
+          }) : null}
+          {tab === 'published' ? home.months.map((month, index) => {
+            const isOpen = monthOpen(month.id, index)
+            return (
+              <div className="ws-home-month" key={month.id}>
+                <button type="button" className="ws-home-month-head ws-calm-row" aria-expanded={isOpen}
+                  onClick={() => { if (!home.hasQuery) setOpenMonths(prev => ({ ...prev, [month.id]: !isOpen })) }}>
+                  <span><strong>{month.label}</strong><span>{month.count} 篇{month.readsText ? ` · ${month.readsText}` : ''}</span></span>
+                  <Icon name="down" size={16} />
+                </button>
+                {isOpen ? (
+                  <ul className="ws-home-list">
+                    {month.rows.map(row => (
+                      <li className="ws-home-row ws-calm-row" key={row.draft.id}>
+                        <button type="button" className="ws-home-open" disabled={Boolean(pending)} onClick={() => open(row.draft)}>
+                          <span className="ws-home-date">{row.date}</span>
+                          <span className="ws-home-title">{row.draft.title}</span>
+                          <span className="ws-home-meta">
+                            {row.ratio == null ? <span className="ws-home-bar-gap" aria-hidden="true" /> : (
+                              <span className="ws-home-bar-track" aria-hidden="true">
+                                <span className={row.top ? 'is-top' : ''} style={{ width: `${Math.round(row.ratio * 100)}%` }} />
+                              </span>
+                            )}
+                            <span className={`ws-home-reads${row.top ? ' is-top' : ''}`}>{row.reads == null ? '' : row.reads.toLocaleString('zh-CN')}</span>
+                          </span>
+                        </button>
+                        {rowActions(row.draft)}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            )
+          }) : null}
+          {tab === 'archived' && home.archived.length ? (
+            <ul className="ws-home-list">
+              {home.archived.map(draft => (
+                <li className="ws-home-row ws-calm-row" key={draft.id}>
+                  <div className="ws-home-open is-static">
+                    <strong className="ws-home-title is-muted">{draft.title}</strong>
+                    <span className="ws-home-when">{formatShortDate(draft.archivedAt)} 归档</span>
                   </div>
-                  <div className="ws-draft-card-main">
-                    <DraftArtwork key={draft.coverId || draft.id} draft={draft} />
-                    <div className="ws-draft-card-copy">
-                      {showArchived ? <strong className="ws-draft-card-title">{draft.title}</strong> : (
-                        <button type="button" className="ws-draft-open" disabled={Boolean(pending)} onClick={() => open(draft)}>{draft.title}</button>
-                      )}
-                      <div className="ws-draft-card-foot">
-                        <span className="ws-muted ws-small">{[formatShortDate(draft.updatedAt), `${draft.chars} 字`].filter(Boolean).join(' · ')}</span>
-                        <DraftStatusBadge draft={draft} />
-                      </div>
-                    </div>
-                  </div>
-                </article>
+                  {rowActions(draft)}
+                </li>
               ))}
-            </div>
-          ) : <p className="ws-draft-home-empty ws-muted">{emptyText}</p>}
+            </ul>
+          ) : null}
+          {home.empty ? <p className="ws-home-empty">{emptyText}</p> : null}
         </section>
       </div>
       {deleteMounted && activeDeleteTarget ? (
@@ -4322,6 +4169,7 @@ export function Studio({ onOpenPlugin }) {
   const paperHome = useStudio(s => s.paperHome)
   const dialog = useStudio(s => s.dialog)
   const confirmDialog = useStudio(s => s.confirmDialog)
+  const manualCopy = useStudio(s => s.manualCopy)
   const collabDialog = useStudio(s => s.collabDialog)
   const collabWatch = useStudio(s => s.collabWatch)
   const customCoverWizard = useStudio(s => s.customCoverWizard)
@@ -4360,16 +4208,20 @@ export function Studio({ onOpenPlugin }) {
   else if (item.id === 'schedule') content = <ScheduleView data={data} />
   else if (item.id === 'skills') content = <SkillsView />
   else content = <SoonView item={item} />
+  const hasTopBar = Boolean(data && item.id === 'paper' && !paperHome && data.current)
   return (
     <>
       <Rail module={item.id} />
-      <div className="ws-col ws-view-enter" key={surfaceKey}>{content}</div>
+      <div className="ws-col ws-view-enter" key={surfaceKey}>
+        {!hasTopBar ? <div className="ws-drag-strip" data-window-drag="" aria-hidden="true" /> : null}
+        {content}
+      </div>
       {dialog === 'revisions' && data?.current ? <RevisionDialog key={data.current.id} article={data.current} /> : null}
       {dialog === 'block-revision' && data?.current ? <RevisionDialog key={revisionBlockId} article={data.current} blockId={revisionBlockId} /> : null}
       {dialog === 'cover-history' && data?.current ? <CoverHistoryDialog key={data.current.id} article={data.current} /> : null}
       {dialog === 'cover-prompt' && data?.current?.cover?.prompt ? <CoverPromptDialog key={data.current.cover.id} article={data.current} /> : null}
       {dialog === 'cover' && data?.current ? <CoverStyleDialog key={data.current.id} article={data.current} /> : null}
-      {dialog?.type === 'inline-diagram' && data?.current ? <InlineDiagramDialog key={`${data.current.id}:${dialog.mode}:${dialog.diagramId ?? 'blocks'}`} article={data.current} imageHostReady={data.imageHostReady} /> : null}
+      {dialog?.type === 'inline-diagram' && data?.current ? <InlineDiagramDialog key={`${data.current.id}:${dialog.mode}:${dialog.diagramId ?? 'blocks'}`} article={data.current} cloudinaryReady={data.cloudinaryReady} /> : null}
       {dialog === 'reimport' && data?.current?.id === reimportArticleId ? <ReimportDialog key={reimportArticleId} article={data.current} /> : null}
       {dialog === 'new' ? <NewDialog /> : null}
       {dialog === 'style-wizard' ? <WritingStyleWizard /> : null}
@@ -4381,6 +4233,7 @@ export function Studio({ onOpenPlugin }) {
       {collabDialog ? <AntigravityCollabDialog req={collabDialog} /> : null}
       {collabWatch ? <CollabWatchBar watch={collabWatch} /> : null}
       {confirmDialog ? <ConfirmDialog req={confirmDialog} /> : null}
+      {manualCopy != null ? <ManualCopyDialog text={manualCopy} /> : null}
       <QuickCaptureModal />
       {toastMounted && toastItem ? (
         <div key={toastItem.at} className={`ws-toast ${toastItem.error ? 'is-error' : ''}${toastClosing ? ' is-closing' : ''}`} role="status">

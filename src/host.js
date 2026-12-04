@@ -14,7 +14,6 @@ import { imageHostConfig, imageHostReady } from './image-hosts/index.js'
 import { feishuImageUrls, replaceFeishuImages } from './markdown-images.js'
 import { applyMarkdownReimport, planMarkdownReimport } from './markdown-reimport.js'
 import { generateInlineImage, readInlineAsset, readInlineImage, removeInlineImageFiles, removeInlineImages, removeOrphanInlineImages, saveInlineImage } from './inline-assets.js'
-import { THEMES as THEME_COLORS } from '../vendor/layout/layout.js'
 import { deleteDerivative, deleteXhsRun, derivativesView, extractArticleImages, generateDerivative, redesignXhsCard, selectXhsRun, updateDerivative, xhsRunsView } from './derive.js'
 import { toPortableMarkdown } from './derive-markdown.js'
 import { DERIVE_PLATFORMS } from './derive-shared.js'
@@ -50,7 +49,8 @@ import {
   resolveCoverStyle,
   saveCustomCoverStyle,
 } from './custom-cover-styles.js'
-import { END_MARK_STYLE_IDS, IMAGE_FRAME_STYLE_IDS, normalizeEndMark, normalizeImageFrame, STYLES, THEMES, detectionText, renderLayout, resolveLayoutPreferences } from './layout.js'
+import { END_MARK_STYLE_IDS, IMAGE_FRAME_STYLE_IDS, normalizeEndMark, normalizeImageFrame, STYLES, THEMES, detectionText, renderLayout, resolveLayoutPreferences, themeColors } from './layout.js'
+import { normalizeHex } from './custom-theme.js'
 import { applyRule, buildInsights, EXPERIMENT_RESULTS, importData, INSIGHTS_EMPTY, previewRule } from './insights.js'
 import { acquireJobLeaseSync, busyLeaseMessage, createJobOwner, disposeJobOwner, hasAnyActiveJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
 import { Pipeline } from './pipeline.js'
@@ -958,7 +958,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     }
   }
   const effectiveLayoutPreferences = resolveLayoutPreferences(settings, article)
-  const themeColors = THEME_COLORS[effectiveLayoutPreferences.theme] ?? THEME_COLORS.orange
+  const palette = themeColors(effectiveLayoutPreferences)
   const activeCover = activeCoverJob(store, article.id, ownerId)
   const activeDiagram = activeDiagramJob(store, article.id, ownerId)
   const activeImage = activeImageJob(store, article.id, ownerId)
@@ -983,11 +983,11 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     xhsError: article.xhsError ?? null,
     articleImages: extractArticleImages(article),
     xhsPalette: {
-      main: themeColors.main,
-      soft: themeColors.soft,
-      tint: themeColors.tint,
-      line: themeColors.line,
-      mark: themeColors.mark,
+      main: palette.main,
+      soft: palette.soft,
+      tint: palette.tint,
+      line: palette.line,
+      mark: palette.mark,
     },
     fixPlan: (({ picked, skipped }) => ({ count: picked.length, skipped }))(fixPlan(article)),
     sectionSubtitles: summarizeH2Subtitles(article.blocks),
@@ -1621,7 +1621,7 @@ export async function route(deps, req, res) {
             throw Object.assign(new Error('请等封面生成、图片转存或插图任务完成后再创建副本。'), { status: 409 })
           }
           const latestBrief = resolveSponsoredBrief(source, prepState)
-          const duplicated = await duplicateArticle(store.root, source, { sponsoredSnapshot: latestBrief })
+          const duplicated = await duplicateArticle(store.root, source, { sponsoredSnapshot: latestBrief, existingTitles: state.articles.map(article => article.title) })
           const prevCurrentId = state.currentId
           cleanup = duplicated.cleanup
           rollback = () => {
@@ -2257,14 +2257,20 @@ export async function route(deps, req, res) {
       })
       return ok()
     case 'layout/preferences': {
-      if (!STYLES.includes(body.style) || !THEMES.includes(body.theme)) {
+      if (!STYLES.includes(body.style) || !(THEMES.includes(body.theme) || body.theme === 'custom')) {
         return json(res, 400, { error: '请选择有效的正文风格和配色。' })
       }
+      const given = body.color === undefined || body.color === null ? null : normalizeHex(body.color)
+      if (body.color !== undefined && body.color !== null && !given) return json(res, 400, { error: '请选择有效的自定义颜色。' })
+      let badColor = false
       await store.update(state => {
         const article = mustFind(state, body.id)
-        article.layoutPreferences = { style: body.style, theme: body.theme }
+        const color = given ?? normalizeHex(article.layoutPreferences?.color)
+        if (body.theme === 'custom' && !color) { badColor = true; return }
+        article.layoutPreferences = { style: body.style, theme: body.theme, ...(color ? { color } : {}) }
         state.lastLayoutPreferences = { ...article.layoutPreferences }
       })
+      if (badColor) return json(res, 400, { error: '请选择有效的自定义颜色。' })
       return ok()
     }
     case 'layout/follow-card': {
